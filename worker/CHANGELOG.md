@@ -1,6 +1,13 @@
 # 更新记录
 
-本文件记录本项目的主要变更。版本号与 `package.json` 保持一致。
+本文件记录本项目的主要变更。版本号与 `package.json` 保持一致；完整历史以根目录 [CHANGELOG.md](../CHANGELOG.md) 为准。
+
+## v0.8.0
+
+- 与根包同步：移除 Responses / Anthropic 兼容层，只保留 `POST /v1/chat/completions`。
+- 数值上限全部取自 `src/limits.mjs`，Worker 与插件不再各自维护一份。
+- `/v1/chat/completions` 同路径分派豆包与腾讯 Hy（`hy-translation`），`/v1/models` 列出四个模型。
+- 完整历史以根目录 [CHANGELOG.md](../CHANGELOG.md) 为准。
 
 ## v0.6.1
 

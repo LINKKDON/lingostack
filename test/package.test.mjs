@@ -22,7 +22,7 @@ test("the manifest keeps what a github: install needs", () => {
   assert.equal(pkg.exports["."], "./src/index.mjs");
   assert.equal(pkg.exports["./server"], "./src/index.mjs");
   // `files` must ship the code magpie loads and nothing it does not.
-  assert.deepEqual(pkg.files, ["src", "README.md", "CHANGELOG.md", "LICENSE", "assets", "NOTICE"]);
+  assert.deepEqual(pkg.files, ["src", "README.md", "README.en.md", "CHANGELOG.md", "LICENSE", "assets", "NOTICE"]);
   assert.match(pkg.repository.url, /magpie-translate\.git$/u);
   assert.match(pkg.bugs.url, /\/issues$/u);
   assert.equal(pkg.license, "MIT");

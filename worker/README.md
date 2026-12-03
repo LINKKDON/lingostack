@@ -1,10 +1,12 @@
 <div align="center">
 
-# 豆包翻译 · Cloudflare Worker
+# 豆包 + 腾讯 Hy 翻译 · Cloudflare Worker
 
-把豆包网页版的翻译能力封装成 Cloudflare Worker，作为 OpenAI 兼容的纯文本翻译接口，供任何支持自定义 Provider 的翻译插件使用。
+把豆包网页版与腾讯混元 Hy 的翻译能力封装成 Cloudflare Worker，作为 OpenAI 兼容的纯文本翻译接口，供任何支持自定义 Provider 的翻译插件使用。
 
 OpenAI 兼容 · 纯文本 · 无状态 · MIT
+
+[English](README.en.md) · [简体中文](README.md)
 
 ![Node](https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white)
 ![Worker](https://img.shields.io/badge/worker.js-40.8%20KB-333333?style=flat-square)
@@ -14,8 +16,8 @@ OpenAI 兼容 · 纯文本 · 无状态 · MIT
 </div>
 
 ```text
-翻译插件（沉浸式翻译 / 陪读蛙）──► Worker（worker/）──► 豆包网页版翻译接口
-      OpenAI 兼容请求                鉴权 · 拆包 · 回填        raw_text + target_lang
+翻译插件（沉浸式翻译 / 陪读蛙）──► Worker（worker/）──► 豆包网页版接口
+      OpenAI 兼容请求                鉴权 · 拆包 · 回填    └► 腾讯 Hy 匿名接口
 ```
 
 > `worker/worker.js` 是**构建产物**，由 `worker/scripts/build.mjs` 从仓库根 `src/` 的共享内核打包生成。改逻辑请改 `src/`，然后 `npm run build`。
@@ -47,7 +49,7 @@ Worker 接收 OpenAI Chat Completions 请求，把正文拆成翻译单元发往
 | 访问范围 | 有公网地址，多设备可用 | 只在本机 |
 | 鉴权 | `API_KEY` | magpie 宿主 |
 | 协议 | OpenAI Chat | OpenAI Chat |
-| 目标语言 | 180 个语言标签（同一套表） | 180 个 |
+| 目标语言 | 豆包 180 个语言标签 / Hy 38 个原生码 | 同左 |
 | 请求体上限 | 256 KiB（见下） | 2 MiB |
 | 源码 | `worker/worker.js`（构建产物） | `src/`（唯一真源） |
 
@@ -63,8 +65,6 @@ Worker 接收 OpenAI Chat Completions 请求，把正文拆成翻译单元发往
 | 重试 | 固定 1 次（5xx / 网络异常） | `maxRetries` 可配，默认 1 |
 | 并发 | `DOUBAO_MAX_CONCURRENCY` 1–4 | `maxConcurrency` 1–4（4 批上限决定） |
 | 模型 id | 大小写不敏感、支持 `doubao-ai` 别名与 `provider/model` 前缀 | 同上 |
-
-> 之前这里写的「141 个语言名」是单源重构前手抄内核的残留数字；现在 Worker 直接调用 `src/lang.mjs` 的 `resolveTargetLanguage`，与插件完全同表。
 
 <a id="disclaimer"></a>
 
@@ -105,7 +105,7 @@ Worker 接收 OpenAI Chat Completions 请求，把正文拆成翻译单元发往
 
 > 仓库根是 magpie 插件包，Worker 是 `worker/` 子包；在 Cloudflare 侧配置时注意 **Root directory = `worker`**，否则找不到 `worker.js`。
 
-### 2 · 填两个必需变量
+### 2 · 填变量（只跑 Hy 时只需 `API_KEY`）
 
 Worker → **设置 → 运行时变量和密钥**：
 
@@ -162,7 +162,7 @@ curl -s "https://<你的 Worker 域名>/v1/chat/completions" \
 | 变量 | 必需 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `API_KEY` | 是 | — | ≥ 16 字符且不含空白；客户端 Bearer Token |
-| `DOUBAO_SESSION_ID` | 是 | — | 含 `sessionid`（或 `sessionid_ss`）；只填值即可 |
+| `DOUBAO_SESSION_ID` | 豆包需要 | — | 含 `sessionid`（或 `sessionid_ss`）；只填值即可。只跑 Hy 时可不设 |
 | `DOUBAO_DEFAULT_TARGET_LANG` | 否 | `zh` | 请求未指定目标语言时的兜底 |
 | `DOUBAO_DEFAULT_SCENE` | 否 | `2` | 上游 `scene`（1–6），可用 `x-doubao-scene` 覆盖 |
 | `DOUBAO_MAX_CONCURRENCY` | 否 | `4` | 单请求内并发的批次数（1–4）；遇 `429` 先降到 2 或 1 |
@@ -280,6 +280,15 @@ print(resp.choices[0].message.content)
 | `400` | `unsupported_feature` | 请求了工具、推理等不支持的能力 |
 | `400` | `unsupported_target_language` | 目标语言无法识别 |
 | `401` | `unauthorized` | API Key 缺失或错误 |
+| `405` | `method_not_allowed` | 对 `/v1/chat/completions` 用了非 POST |
+| `400` | `target_lang` | Hy：目标语言未指定或不在它的 38 个码里（消息列出全部码） |
+| `400` | `upstream_rejected` | Hy：上游判定请求不合法 |
+| `400` | `content_filtered` | Hy：内容被过滤 |
+| `401` | `sign_in_expired` | Hy：匿名令牌失效且重登后仍被拒 |
+| `502` | `sign_in_failed` | Hy：匿名登录失败（网络或上游 5xx） |
+| `502` | `empty_translation` | Hy：上游返回空译文 |
+| `502` | `upstream_error` / `upstream_bad_response` | Hy：流内错误帧或响应无法解析 |
+| `429` | `upstream_rate_limited` | Hy：上游限流 |
 | `404` | `model_not_found` / `not_found` | 模型不在列表内，或路径错误 |
 | `413` | `request_too_large` | 超过请求体、正文、单元数或批次限制 |
 | `429` | `upstream_rate_limit` | 豆包上游 429 限流（带 `Retry-After`） |
@@ -357,8 +366,9 @@ npm run dev                          # wrangler dev，会先跑 npm run build
 
 ## 许可
 
-- 当前版本 `0.7.2`，完整历史见 [CHANGELOG.md](CHANGELOG.md)
-- 基于上游同源的 Cloudflare Worker 项目（[mu-zi-lee](https://github.com/mu-zi-lee)）独立维护
+- 当前版本 `0.8.0`，完整历史见 [CHANGELOG.md](CHANGELOG.md)
+- 豆包翻译内核源自 [mu-zi-lee/magpie-doubao-translate](https://github.com/mu-zi-lee/magpie-doubao-translate)，本仓库在其基础上重构与维护（仅豆包翻译内核来自该项目；Worker 形态为本仓库自有实现）
+- Hy 实现参考 [cdredfox/magpie-hy-translate](https://github.com/cdredfox/magpie-hy-translate)（MIT），署名见 [NOTICE](../NOTICE)
 - MIT License，见 [LICENSE](LICENSE)
 
 <div align="center">

@@ -14,7 +14,12 @@
 - 清理 8 个只在本模块内使用的多余 `export`（`PROVIDER`、`BASE_ORIGIN`/`EXTENSION_VERSION`/`USER_AGENT`、
   `HY_BASE`/`HY_SCENE`/`signInExpired`、`HY_LANG_NAMES`）。
 - 修正 worker/README 一处漂移：`上游响应体 512 KiB` 实际并不存在，响应总量上限是 256 KiB。
-- 版本同步到 0.8.0；测试 220 项、Worker 回归 100 项，`worker.js` 40,784 B / gzip 15,649。
+- 文档改为中英双语：`README.md` / `worker/README.md` 为简体中文（默认），`README.en.md` /
+  `worker/README.en.md` 为英文，顶部互相链接；`test/docs.test.mjs` 同时校验两种语言。
+- 重写根 README 版式并修正 worker/README 的多处事实错误（Hy 支持、目标语言口径、`DOUBAO_SESSION_ID`
+  的必需性、错误码补全）。
+- 致谢更正：只有豆包翻译内核源自 mu-zi-lee/magpie-doubao-translate，Worker 形态为本仓库自有。
+- 版本同步到 0.8.0；测试 223 项、Worker 回归 100 项，`worker.js` 40,784 B / gzip 15,649。
 
 ## 0.7.2
 

@@ -1,38 +1,32 @@
 <div align="center">
 
+<img src="./assets/icon.svg" width="96" height="96" alt="magpie-translate">
+
 # magpie-translate
 
-**豆包网页版 + 腾讯混元（Hy）翻译，一套内核，两种形态。**
+**豆包网页版 + 腾讯混元 Hy 翻译，一套内核，两种形态。**
 
 装进 [magpie](https://github.com/yetone/magpie) 即用，或部署成 Cloudflare Worker 上的 OpenAI 兼容端点。
 
 [![Node.js](https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/tests-220%20passing-2EA44F?style=flat-square)](#开发与测试)
+[![Tests](https://img.shields.io/badge/tests-223%20passing-2EA44F?style=flat-square)](#开发与测试)
 [![CI](https://github.com/LINKKDON/magpie-translate/actions/workflows/ci.yml/badge.svg)](https://github.com/LINKKDON/magpie-translate/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
+
+[English](README.en.md) · [简体中文](README.md) · [快速开始](#快速开始) · [供应商](#供应商) · [工作原理](#工作原理) · [常见问题](#常见问题) · [致谢](#致谢与许可)
 
 </div>
 
 ---
 
-## 目录
+## 这是什么
 
-| 上手 | 使用 | 参考 | 项目 |
+把两个**网页端内部翻译接口**包装成同一个 OpenAI 兼容的 `POST /v1/chat/completions`：
+
+| 供应商 | provider | 模型 | 凭证 |
 | --- | --- | --- | --- |
-| [关于](#关于) | [供应商](#供应商) | [限制](#限制) | [项目结构](#项目结构) |
-| [特性](#特性) | [模型](#模型) | [错误码](#错误码) | [开发与测试](#开发与测试) |
-| [快速开始](#快速开始) | [登录](#登录) | [伪装与稳定性](#伪装与稳定性) | [常见问题](#常见问题) |
-| [工作原理](#工作原理) | [字幕翻译](#字幕翻译) | [已知限制](#已知限制) | [致谢与许可](#致谢与许可) |
-| [Worker](#worker-形态) | [插件选项](#插件选项) | | [免责声明](#免责声明) |
-
----
-
-## 关于
-
-magpie-translate 把两个**网页端内部翻译接口**包装成 OpenAI 兼容的 `/v1/chat/completions`：
-
-- **豆包**（`doubao-translation`）——豆包浏览器扩展使用的翻译接口，需要你本人账号的 Cookie；
-- **腾讯混元 Hy**（`txhy-translate`）——混元翻译的匿名接口，不需要任何账号，登录时直接回车即可。
+| **豆包** | `doubao-translation` | `doubao-ai-translation` 等三个 | 本人账号的 Cookie |
+| **腾讯混元 Hy** | `txhy-translate` | `hy-translation` | 匿名 `deviceId`，**无需账号** |
 
 同一份 `src/` 内核产出两种形态：仓库根目录是 **magpie 插件**（无需部署），`worker/` 是 **Cloudflare Worker**（一个公网端点）。协议解析、拆包回填、语言归一化、错误语义全部共用，只在鉴权与部署边界处分叉。
 
@@ -42,28 +36,22 @@ magpie-translate 把两个**网页端内部翻译接口**包装成 OpenAI 兼容
 | --- | --- |
 | 一套内核 | 两种形态共用协议层与拆包逻辑，行为差异有文档、有测试 |
 | 零运行时依赖 | `src/` 只 import 相对路径模块与 `node:` 内置模块 |
-| 不猜、不兜底 | 语言认不出就报 400 并列出可用项，模型写错就 404，不静默替换 |
+| 不猜、不兜底 | 语言认不出就 400 并列出可用项，模型写错就 404，不静默替换 |
 | 可解释的失败 | 每个错误都有稳定的 `code`，宿主能据此决定重试还是提示登录 |
 
-### 不是什么
-
-- 不是官方项目，与豆包、字节跳动、腾讯无隶属或授权关系；
-- 不是通用 LLM 网关：只做纯文本翻译，提示词、工具调用、结构化输出一律不生效；
-- 不做风控对抗：没有验证码绕过、频率破解或账号池。
-
-Hy 的实现参考了 [cdredfox/magpie-hy-translate](https://github.com/cdredfox/magpie-hy-translate)（MIT），署名见 [NOTICE](./NOTICE)。
+> **不是通用 LLM 网关。** 只做纯文本翻译：提示词、术语表、工具调用、结构化输出一律不生效。也不是官方项目，与豆包、字节跳动、腾讯无隶属或授权关系。
 
 ---
 
 ## 特性
 
-- **两个供应商，一个包**：`default` 导出豆包，具名导出 `HyTranslatePlugin`；magpie 按函数引用分别注册，模型列表里是两条独立条目。
-- **无需账号的翻译**：Hy 匿名登录，`deviceId → userId + token`，令牌提前 60 秒自动续期。
-- **字幕缝合**：`subtitle-context` 模式把被切碎的 cue 按句末标点重新拼成整句再译，译完按原 cue 边界摊回去。
-- **保真回填**：空行、`%%`、CRLF、首尾空白、单元顺序全部保留；并发完成顺序不影响结果位置。
-- **一个协议，做到位**：只实现 OpenAI Chat Completions（`POST /v1/chat/completions`），magpie、Read Frog、Cherry Studio 与 Worker 都用它；请求与响应双向适配，流式与非流式一致。
-- **两种部署**：插件零部署；Worker 一条 `wrangler deploy`，带 `API_KEY` 鉴权与 CORS。
-- **可观测的错误**：统一错误信封、稳定 `code`、`X-Magpie-Sign-In` 登录态提示。
+- **两个供应商，一个包** —— `default` 导出豆包，具名导出 `HyTranslatePlugin`；magpie 按函数引用分别注册，模型列表里是两条独立条目。
+- **无需账号的翻译** —— Hy 匿名登录，`deviceId → userId + token`，令牌提前 60 秒自动续期。
+- **字幕缝合** —— `subtitle-context` 模式把被切碎的 cue 按句末标点重新拼成整句再译，译完按原 cue 边界摊回去。
+- **保真回填** —— 空行、`%%`、CRLF、首尾空白、单元顺序全部保留；并发完成顺序不影响结果位置。
+- **一个协议，做到位** —— 只实现 OpenAI Chat Completions；magpie、Read Frog、Cherry Studio 与 Worker 都用它，请求与响应双向适配，流式与非流式一致。
+- **两种部署** —— 插件零部署；Worker 一条 `wrangler deploy`，带 `API_KEY` 鉴权与 CORS。
+- **可观测的错误** —— 统一错误信封、稳定 `code`、`X-Magpie-Sign-In` 登录态提示。
 
 ---
 
@@ -73,9 +61,7 @@ Hy 的实现参考了 [cdredfox/magpie-hy-translate](https://github.com/cdredfox
 
 前置：magpie 已安装；豆包需要一个已登录 <https://www.doubao.com> 的账号，Hy 不需要。
 
-**1. 安装**
-
-magpie → Settings → Plugins → 添加插件，填入：
+**① 安装** — magpie → Settings → Plugins → 添加插件：
 
 ```text
 github:LINKKDON/magpie-translate
@@ -84,19 +70,14 @@ github:LINKKDON/magpie-translate
 想锁定版本就加 `#` + commit SHA 或 tag（`#` 后是 git ref，不是子目录）：
 
 ```text
-github:LINKKDON/magpie-translate#v0.7.2
+github:LINKKDON/magpie-translate#v0.8.0
 ```
 
-**2. 登录**
+**② 登录** — 豆包选 **Import Doubao Cookie** 粘贴 `sessionid`；Hy 弹框直接回车。
 
-- 豆包：登录方式选 **Import Doubao Cookie**，粘贴 `sessionid` 的值（详见 [登录](#登录)）；
-- Hy：点登录，输入框**直接回车**。
+**③ 选模型** — 在模型选择里挑 `doubao-ai-translation` 或 `hy-translation`，即可划词、整页或字幕翻译。
 
-**3. 选模型**
-
-在 magpie 的模型选择里挑 `doubao-ai-translation` 或 `hy-translation`，即可开始划词、整页或字幕翻译。
-
-本地开发想即时生效：`git clone` 后用 `file://` 指向仓库根目录，例如 `file:///home/you/magpie-translate`。
+> 本地开发想即时生效：`git clone` 后用 `file://` 指向仓库根目录，例如 `file:///home/you/magpie-translate`。
 
 ### Worker 形态
 
@@ -119,24 +100,24 @@ npx wrangler deploy
 宿主 / 客户端
    │  POST /v1/chat/completions   { model, messages, stream }
    ▼
-协议适配 (src/protocols.mjs)
+协议适配  src/protocols.mjs
    │  取最后一条 user 消息 → 剥离“翻译成 X”指令 → 目标语言
    ▼
-拆包 (src/units.mjs)
+拆包  src/units.mjs
    │  按模式切单元 → 分批（≤50 条且 ≤10,000 字符，最多 4 批）
    ▼
 上游分派
-   ├─ 豆包  (src/doubao.mjs)   Cookie → 扩展协议请求 → SSE 累积
-   └─ Hy    (src/hy/plugin.mjs) 匿名 token → 逐单元并发 → SSE 累积
+   ├─ 豆包  src/doubao.mjs        Cookie → 扩展协议请求 → SSE 累积
+   └─ Hy    src/hy/plugin.mjs     匿名 token → 逐单元并发 → SSE 累积
    ▼
-回填 (src/units.mjs)  →  渲染 (src/protocols.mjs)  →  宿主
+回填 src/units.mjs  →  渲染 src/protocols.mjs  →  宿主
 ```
 
 三个关键约束：
 
-1. **只翻纯文本**。`tools`、`response_format`、`n>1` 等字段直接 400，不做“尽力而为”。
-2. **只翻最后一条 user 消息**。历史消息只用来推断目标语言。
-3. **流式是协议兼容的假流式**。上游返回完整译文后一次性下发，`usage` 恒为 0。
+1. **只翻纯文本** —— `tools`、`response_format`、`n>1` 等字段直接 400，不做“尽力而为”。
+2. **只翻最后一条 user 消息** —— 历史消息只用来推断目标语言。
+3. **流式是协议兼容的假流式** —— 上游返回完整译文后一次性下发，`usage` 恒为 0。
 
 ---
 
@@ -149,7 +130,7 @@ npx wrangler deploy
 | `doubao-translation` | `doubao-ai-translation` 等三个 | 豆包 Cookie | 质量最好，支持字幕缝合与全套参数 |
 | `txhy-translate` | `hy-translation` | 匿名 `deviceId` | 混元翻译，**无需账号**，单段上限 10,000 字符 |
 
-两个 provider 在 magpie 里是独立条目，注册与运行时状态各自独立；但它们在同一个模块里，共享**同一个失败域**——任何一方在注册期抛错，整个包都会被记为加载失败。所以两边都不在构造期抛错，非法配置一律推迟到请求期报错。
+两个 provider 是独立条目，注册与运行时状态各自独立；但它们同在一个模块，共享**同一个失败域**——任何一方在注册期抛错，整个包都会被记为加载失败。所以两边都不在构造期抛错，非法配置一律推迟到请求期报错。
 
 若同时装了 [cdredfox/magpie-hy-translate](https://github.com/cdredfox/magpie-hy-translate)，两个 provider id 相同：magpie 的 `prefer` 机制决定哪个生效，GUI 会让你二选一。
 
@@ -215,7 +196,7 @@ the storm hits.
 
 最好的效果仍是**让一个 cue 就是一个完整句子**——那样缝合层无事可做，天然对齐。
 
-Hy 供应商没有缝合层：上游一次只收一段文本，插件按单元并发（默认 4）逐段翻译，`%%` 只作为本地分隔符。
+> Hy 供应商没有缝合层：上游一次只收一段文本，插件按单元并发（默认 4）逐段翻译，`%%` 只作为本地分隔符。
 
 ---
 
@@ -320,7 +301,8 @@ Hy 按上游限制执行：单个翻译单元 ≤ 10,000 字符，超过直接 4
 | 503 | `configuration_error` | 插件配置错误 |
 | 504 | `upstream_timeout` | 上游超时 |
 
-腾讯 Hy 另有（两种形态一致）：
+<details>
+<summary><b>腾讯 Hy 另有一套（两种形态一致）</b></summary>
 
 | 状态 | `code` | 含义 |
 | --- | --- | --- |
@@ -334,6 +316,8 @@ Hy 按上游限制执行：单个翻译单元 ≤ 10,000 字符，超过直接 4
 | 502 | `upstream_bad_response` | 响应无法解析 |
 | 429 | `upstream_rate_limited` | Hy 限流 |
 | 504 | `upstream_timeout` | Hy 上游超时 |
+
+</details>
 
 ---
 
@@ -428,28 +412,52 @@ cd worker && node scripts/build.mjs && node test-hardening.mjs && node check-siz
 
 ## 常见问题
 
-**Q：为什么 Hy 不用登录？**
-A：上游提供匿名登录接口，插件用随机 `deviceId` 换取短期 `token`，令牌过期自动续期。它仍然是匿名会话，额度与频率由上游控制。
+<details>
+<summary><b>为什么 Hy 不用登录？</b></summary>
 
-**Q：为什么 `hy-translation` 有时会 404？**
-A：宿主缓存了旧的模型列表（改名前的 `hy`）。插件已兼容旧 id；如仍报错，在供应商设置里「重新获取模型」即可。
+上游提供匿名登录接口，插件用随机 `deviceId` 换取短期 `token`，令牌过期自动续期。它仍然是匿名会话，额度与频率由上游控制。
 
-**Q：能翻译整本书吗？**
-A：不能。单次请求正文上限 20,000 字符（豆包）/ 40,000 字符（Hy），最多 200 个单元；长文本请分批，并注意上游频率限制。
+</details>
 
-**Q：流式是真的逐字吗？**
-A：不是。上游返回完整译文后，插件按协议格式一次性下发，客户端看到的是标准 SSE 结构。
+<details>
+<summary><b>为什么 <code>hy-translation</code> 有时会 404？</b></summary>
 
-**Q：两种形态可以同时用吗？**
-A：可以，它们互不依赖。插件读 magpie 的 `getAuth()`，Worker 读自己的环境变量。
+宿主缓存了旧的模型列表（改名前的 `hy`）。插件已兼容旧 id；如仍报错，在供应商设置里「重新获取模型」即可。
+
+</details>
+
+<details>
+<summary><b>能翻译整本书吗？</b></summary>
+
+不能。单次请求正文上限 20,000 字符（豆包）/ 40,000 字符（Hy），最多 200 个单元；长文本请分批，并注意上游频率限制。
+
+</details>
+
+<details>
+<summary><b>流式是真的逐字吗？</b></summary>
+
+不是。上游返回完整译文后，插件按协议格式一次性下发，客户端看到的是标准 SSE 结构。
+
+</details>
+
+<details>
+<summary><b>两种形态可以同时用吗？</b></summary>
+
+可以，它们互不依赖。插件读 magpie 的 `getAuth()`，Worker 读自己的环境变量。
+
+</details>
 
 ---
 
 ## 致谢与许可
 
-- 协议适配与插件形态参考 [yetone/magpie](https://github.com/yetone/magpie) 的插件契约；
-- Hy 实现参考 [cdredfox/magpie-hy-translate](https://github.com/cdredfox/magpie-hy-translate)（MIT），详见 [NOTICE](./NOTICE)；
-- 本项目以 [MIT](./LICENSE) 发布。
+本项目站在前人的肩上：
+
+- **豆包翻译内核**源自 [mu-zi-lee/magpie-doubao-translate](https://github.com/mu-zi-lee/magpie-doubao-translate)，本仓库在其基础上重构、扩充并维护（仅豆包翻译内核来自该项目；Worker 形态为本仓库自有实现）；
+- **协议适配与插件契约**参考 [yetone/magpie](https://github.com/yetone/magpie)；
+- **Hy 实现**参考 [cdredfox/magpie-hy-translate](https://github.com/cdredfox/magpie-hy-translate)（MIT），署名见 [NOTICE](./NOTICE)。
+
+本项目以 [MIT](./LICENSE) 发布。
 
 ---
 
