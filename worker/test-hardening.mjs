@@ -1044,14 +1044,14 @@ result = await call("", {
   method: "GET",
 });
 check(
-  "GET /v1/models lists the three supported models",
+  "GET /v1/models lists the three Doubao models and Hy",
   result.status === 200 &&
     result.json?.object === "list" &&
     Array.isArray(result.json.data) &&
-    result.json.data.length === 3 &&
+    result.json.data.length === 4 &&
     result.json.data.every((entry) => entry.object === "model") &&
     result.json.data.map((entry) => entry.id).join(",") ===
-      "doubao-ai-translation,volcengine-translate,microsoft-translator",
+      "doubao-ai-translation,volcengine-translate,microsoft-translator,hy-translation",
   JSON.stringify({ status: result.status, body: result.json }),
 );
 
@@ -1073,7 +1073,7 @@ result = await call("", {
 });
 check(
   "GET /v1/models works without a Doubao Cookie",
-  result.status === 200 && result.json?.data?.length === 3,
+  result.status === 200 && result.json?.data?.length === 4,
   JSON.stringify({ status: result.status, body: result.json }),
 );
 
@@ -1288,6 +1288,59 @@ for (const model of [1, true, {}, ["doubao-ai"]]) {
     JSON.stringify({ status: result.status, model: result.json?.model }),
   );
 }
+
+// --- Hy shares /v1/chat/completions: the model id picks the upstream ---
+
+globalThis.fetch = async (url, init) => {
+  const target = String(url);
+  if (target.endsWith("/api/login/anon")) {
+    return Response.json({ userId: "hy-user", token: "hy-token", maxAge: 3600 });
+  }
+  if (target.endsWith("/api/v1/translate")) {
+    const body = JSON.parse(init.body);
+    const frame = `data: ${JSON.stringify({ choices: [{ delta: { content: `译:${body.source_text}` } }] })}\n\n`;
+    return new Response(frame + "data: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    });
+  }
+  return new Response("unexpected", { status: 500 });
+};
+
+const noCookieEnv = { ...env, DOUBAO_SESSION_ID: "" };
+result = await call("hello", {
+  env: noCookieEnv,
+  body: JSON.stringify({ model: "hy-translation", messages: [{ role: "user", content: "hello" }] }),
+});
+check(
+  "Hy on the same path translates with no Doubao Cookie",
+  result.status === 200 && result.json?.choices?.[0]?.message?.content === "译:hello",
+  JSON.stringify({ status: result.status, body: result.json }),
+);
+
+result = await call("hello", {
+  env: noCookieEnv,
+  body: JSON.stringify({
+    model: "hy-translation",
+    target_lang: "xx-YY",
+    messages: [{ role: "user", content: "hello" }],
+  }),
+});
+check(
+  "Hy refuses an unknown target language with 400 target_lang",
+  result.status === 400 && result.json?.error?.code === "target_lang",
+  JSON.stringify({ status: result.status, body: result.json }),
+);
+
+result = await call("hello", {
+  env: noCookieEnv,
+  headers: { authorization: "Bearer wrong-key" },
+  body: JSON.stringify({ model: "hy-translation", messages: [{ role: "user", content: "hello" }] }),
+});
+check(
+  "Hy still requires the Worker API Key",
+  result.status === 401 && result.json?.error?.code === "unauthorized",
+  JSON.stringify({ status: result.status, body: result.json }),
+);
 
 globalThis.fetch = originalFetch;
 await new Promise((resolve) => setTimeout(resolve, 20));

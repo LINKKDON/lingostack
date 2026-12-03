@@ -676,3 +676,17 @@ test("errorType maps 499 to request_cancelled, not invalid_request_error", () =>
   assert.equal(errorType(429), "rate_limit_error");
   assert.equal(errorType(502), "api_error");
 });
+
+test("a bad targetLang option surfaces at request time, not as a silent default", async () => {
+  const { auth } = await makePlugin({ targetLang: "xx-YY" });
+  const { stub, calls } = recordingStub();
+  const response = await withFetch(stub, () =>
+    auth.fetch(`${BASE_URL}/chat/completions`, {
+      method: "POST",
+      body: JSON.stringify({ model: "doubao-ai-translation", messages: [{ role: "user", content: "你好" }] }),
+    }),
+  );
+  assert.equal(response.status, 400);
+  assert.equal(calls.length, 0, "the upstream must not be asked to translate");
+  assert.match(await response.text(), /target_lang|unsupported/i);
+});

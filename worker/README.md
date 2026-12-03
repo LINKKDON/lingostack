@@ -7,8 +7,8 @@
 OpenAI 兼容 · 纯文本 · 无状态 · MIT
 
 ![Node](https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white)
-![Worker](https://img.shields.io/badge/worker.js-28.6%20KB-333333?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-96%20passing-2EA44F?style=flat-square)
+![Worker](https://img.shields.io/badge/worker.js-38.3%20KB-333333?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-99%20passing-2EA44F?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
 </div>
@@ -136,7 +136,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"   # Win
 | --- | --- |
 | Base URL | `https://<你的 Worker 域名>/v1` |
 | API Key | 与 Worker 的 `API_KEY` 相同 |
-| 模型 | `doubao-ai-translation` |
+| 模型 | `doubao-ai-translation`（豆包）或 `hy-translation`（腾讯 Hy，免登录） |
 
 模板用纯文本，如 `Translate to {{to}}:\n\n{{text}}`；流式开或关均可。
 
@@ -233,14 +233,16 @@ print(resp.choices[0].message.content)
 
 | 方法与路径 | 鉴权 | 说明 |
 | --- | --- | --- |
-| `POST /v1/chat/completions` | 必需 | 翻译入口（`Authorization: Bearer` 或 `x-api-key`） |
-| `GET /v1/models` | 必需 | OpenAI 格式模型列表；不需要 `DOUBAO_SESSION_ID` |
+| `POST /v1/chat/completions` | 必需 | 翻译入口（`Authorization: Bearer` 或 `x-api-key`），按 `model` 分派豆包或 Hy |
+| `GET /v1/models` | 必需 | OpenAI 格式模型列表（3 个豆包模型 + `hy-translation`）；不需要 `DOUBAO_SESSION_ID` |
 | `GET /health` | 无需 | 健康检查 |
 | `OPTIONS ...` | 无需 | 预检，返回 `204` |
 
-请求体：`messages`（必填，最后一条 `user` 的 `content` 必须是字符串）；`model`（默认 `doubao-ai-translation`，可选 `volcengine-translate`、`microsoft-translator`，旧名 `doubao-ai` 等价，其他值 `404 model_not_found`）；`stream`（`true` 返回 SSE）；`target_lang`（目标语言，优先级最高）；`tools` / `functions` / `reasoning` 出现即 `400 unsupported_feature`。
+请求体：`messages`（必填，最后一条 `user` 的 `content` 必须是字符串）；`model`（默认 `doubao-ai-translation`，可选 `volcengine-translate`、`microsoft-translator`、`hy-translation`，旧名 `doubao-ai` 等价，其他值 `404 model_not_found`）；`stream`（`true` 返回 SSE）；`target_lang`（目标语言，优先级最高）；`tools` / `functions` / `reasoning` 出现即 `400 unsupported_feature`。
 
 请求头：`x-doubao-target-lang`（优先级低于 body `target_lang`）、`x-doubao-scene`（1–6）、`x-doubao-context-mode`。
+
+**同一个路径上的两个上游**：`model` 为 `hy-translation` 时请求走腾讯 Hy 匿名接口，其余走豆包。Hy 分支不需要 `DOUBAO_SESSION_ID`，但仍要 `API_KEY`；文本上限 40,000 字符（4 批 × 10,000），单单元 10,000；并发 4；目标语言用 Hy 原生的 38 个码（含 `zh-TR` 繁体、`yue`），不支持的语言返回 `400 target_lang`。token 在 isolate 内缓存，首次请求多一次匿名登录往返。
 
 **目标语言优先级**：① body `target_lang` → ② 头 `x-doubao-target-lang` → ③ `user` 开头指令（`Translate to Chinese:` / `翻译成中文：`，可省冒号）→ ④ `system` / `developer` 里的语言名 → ⑤ `DOUBAO_DEFAULT_TARGET_LANG`。移除指令后无正文 `400 empty_translation_input`，多条 system 冲突 `400 invalid_request`，语言无法识别 `400 unsupported_target_language`。
 
@@ -318,13 +320,13 @@ OpenAI 错误结构：`401` → `authentication_error`、其他 4xx → `invalid
 ## 本地开发
 
 ```sh
-git clone https://github.com/LINKKDON/doubao-translate.git
-cd doubao-translate/worker && npm ci
+git clone https://github.com/LINKKDON/magpie-translate.git
+cd magpie-translate/worker && npm ci
 cp .dev.vars.example .dev.vars      # Windows PowerShell: Copy-Item
 npm run dev                          # wrangler dev，会先跑 npm run build
 ```
 
-`npm run build` = `node scripts/build.mjs`（从 `../src` 打包出 `worker.js`）+ `node --check worker.js`（语法）+ `node test-hardening.mjs`（83 项回归）+ `node check-size.mjs`（≤ 45,000 字节）。
+`npm run build` = `node scripts/build.mjs`（从 `../src` 打包出 `worker.js`）+ `node --check worker.js`（语法）+ `node test-hardening.mjs`（99 项回归）+ `node check-size.mjs`（≤ 45,000 字节）。
 
 > `worker.js` 是生成物，**不要手改**。改逻辑请改根目录 `src/`，再 `npm run build`；`npm run check` 会在 CI/本地校验 `worker.js` 与源码是否同步。回归覆盖语言解析与优先级、CORS、`429`/`Retry-After`、`5xx` 与网络重试、超时与客户端取消、SSE 完整性、批次并发、字幕拆分与上下文模式、`400`/`413` 边界。
 
@@ -355,7 +357,7 @@ npm run dev                          # wrangler dev，会先跑 npm run build
 
 ## 许可
 
-- 当前版本 `0.6.1`，完整历史见 [CHANGELOG.md](CHANGELOG.md)
+- 当前版本 `0.7.0`，完整历史见 [CHANGELOG.md](CHANGELOG.md)
 - 基于上游同源的 Cloudflare Worker 项目（[mu-zi-lee](https://github.com/mu-zi-lee)）独立维护
 - MIT License，见 [LICENSE](LICENSE)
 

@@ -85,14 +85,14 @@ function pickInt(value, fallback, { min, max }) {
 
 function parseOptions(rawOptions) {
   const raw = rawOptions && typeof rawOptions === "object" ? rawOptions : {};
-  const targetLang = normalizeLanguage(
-    typeof raw.targetLang === "string" ? raw.targetLang : DEFAULTS.targetLang,
-  );
-  if (!targetLang) {
-    throw new Error(
-      `Invalid Doubao plugin options: targetLang "${raw.targetLang}" is not a supported language.`,
-    );
-  }
+  // A bad option must not throw here: the host calls every provider function
+  // of a package in one loop, so a construction-time throw would take the
+  // other provider down with it. The raw string is kept, so a typo still
+  // surfaces at request time as a 400 that names the unsupported language.
+  const targetLang =
+    typeof raw.targetLang === "string" && raw.targetLang.trim()
+      ? raw.targetLang.trim()
+      : DEFAULTS.targetLang;
   return {
     targetLang,
     scene: pickInt(raw.scene, DEFAULTS.scene, { min: 1, max: 6 }),
@@ -256,15 +256,11 @@ async function translate(adapted, { instruction, cookie, options, requestSignal,
 }
 
 export const DoubaoTranslatePlugin = async (input, rawOptions) => {
-  // Per-provider options (Settings → Plugins) win over package-level options.
-  let providerOptions = rawOptions;
-  try {
-    const scoped = input?.magpie?.options?.(PROVIDER);
-    if (scoped && typeof scoped === "object") providerOptions = { ...rawOptions, ...scoped };
-  } catch {
-    // The host may not expose scoped options; package-level options still apply.
-  }
-  const options = parseOptions(providerOptions);
+  // Numeric options are package-level: magpie hands the same object to every
+  // provider function of a package. `input.magpie.options(provider)` returns
+  // only the boolean switches declared in `auth.options`, so it cannot scope
+  // numbers; Hy reads its own `hy*` keys instead of sharing these.
+  const options = parseOptions(rawOptions);
 
   // Verify a Cookie by asking Doubao who it is. This both proves the session is
   // live and yields the account name for the login UI, with no translation
@@ -460,5 +456,9 @@ export const DoubaoTranslatePlugin = async (input, rawOptions) => {
     },
   };
 };
+
+// A second provider in the same package: the host registers every exported
+// function, so `hy` (anonymous) sits next to Doubao without sharing its state.
+export { HyTranslatePlugin } from "./hy/plugin.mjs";
 
 export default DoubaoTranslatePlugin;

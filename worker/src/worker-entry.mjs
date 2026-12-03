@@ -25,6 +25,9 @@ import {
   planBatches,
 } from "../../src/units.mjs";
 import { ServiceError, errorPayload } from "../../src/errors.mjs";
+import { MODEL_ID as HY_MODEL, resolveHyTarget, translateHyText } from "../../src/hy/plugin.mjs";
+import { createHyAuth } from "../../src/hy/upstream.mjs";
+import { hyLanguageList } from "../../src/hy/langs.mjs";
 
 const CORS = {
   "access-control-allow-origin": "*",
@@ -54,6 +57,7 @@ const MAX_MERGED_CHARS = 800;
 const MAX_BATCHES = 4;
 const MAX_BATCH_ITEMS = 50;
 const MAX_BATCH_CHARS = 10_000;
+const MAX_HY_TOTAL_CHARS = 40_000;
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const OVERALL_TIMEOUT_MS = 90_000;
 const REQUEST_TIMEOUT_MS = 45_000;
@@ -299,6 +303,67 @@ function planRequest(body, request, env) {
   return { target, segments, nodes, stitched, batches };
 }
 
+/** One anonymous Hy client per isolate: its token is reused until it expires. */
+let hyAuthClient = null;
+function hyAuth() {
+  hyAuthClient ??= createHyAuth({ deviceId: crypto.randomUUID() });
+  return hyAuthClient;
+}
+
+/** The model a request asks for, normalised the way both providers do it. */
+function requestedModel(model) {
+  const raw = typeof model === "string" ? model.trim() : "";
+  if (raw === "") return "";
+  return raw.slice(raw.lastIndexOf("/") + 1).toLowerCase();
+}
+
+/** The Hy branch of `/v1/chat/completions`: same path, different upstream. */
+async function handleHyRequest(body, request, env, requestId) {
+  const { user, contexts } = pickMessages(body);
+  const { instruction, body: text } = stripInstruction(user.content);
+  const explicit = body.target_lang ?? request.headers.get("x-doubao-target-lang") ?? null;
+  const fallback = env.HY_DEFAULT_TARGET_LANG ?? "zh";
+  const target = resolveHyTarget({ explicit, instruction, contexts, fallback });
+  if (!target) {
+    const asked = explicit ?? fallback;
+    fail(
+      `Hy does not support target language ${asked}. Use one of: ${hyLanguageList()}`,
+      "target_lang",
+      400,
+    );
+  }
+  if (!text.trim()) fail("Translation input is empty.", "empty_translation_input", 400);
+  if (text.length > MAX_HY_TOTAL_CHARS) {
+    fail(`Text exceeds ${MAX_HY_TOTAL_CHARS} characters.`, "request_too_large", 413);
+  }
+  assertPlainText(text);
+
+  const content = await translateHyText({
+    text,
+    target,
+    auth: hyAuth(),
+    options: {
+      maxConcurrency: 4,
+      requestTimeoutMs: REQUEST_TIMEOUT_MS,
+      totalTimeoutMs: OVERALL_TIMEOUT_MS,
+      targetLang: fallback,
+    },
+    requestSignal: request.signal,
+  });
+
+  if (body.stream === true) {
+    return streamCompletion(requestId, content, body.stream_options?.include_usage === true, HY_MODEL);
+  }
+  return json({
+    id: `chatcmpl_${requestId.replaceAll("-", "")}`,
+    object: "chat.completion",
+    created: Math.floor(Date.now() / 1000),
+    model: HY_MODEL,
+    choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+  });
+}
+
 /** Handle one request; throws ServiceError on failure. */
 async function handleRequest(request, env, requestId) {
   const url = new URL(request.url);
@@ -314,8 +379,7 @@ async function handleRequest(request, env, requestId) {
   if (!isModels && url.pathname !== "/v1/chat/completions") fail("Route not found.", "not_found", 404);
   if (!isModels && request.method !== "POST") fail("POST is required.", "method_not_allowed", 405);
 
-  const cookie = isModels ? "" : normaliseCookie(env.DOUBAO_SESSION_ID ?? env.DOUBAO_COOKIE);
-  if (!env.API_KEY || env.API_KEY.length < 16 || /\s/.test(env.API_KEY) || (!isModels && !cookie)) {
+  if (!env.API_KEY || env.API_KEY.length < 16 || /\s/.test(env.API_KEY)) {
     fail("Worker secrets are missing or invalid.", "configuration_error", 503);
   }
 
@@ -326,7 +390,10 @@ async function handleRequest(request, env, requestId) {
   if (isModels) {
     return json({
       object: "list",
-      data: Object.keys(ENGINES).map((id) => ({ id, object: "model", created: 0, owned_by: "doubao" })),
+      data: [
+        ...Object.keys(ENGINES).map((id) => ({ id, object: "model", created: 0, owned_by: "doubao" })),
+        { id: HY_MODEL, object: "model", created: 0, owned_by: "txhy-translate" },
+      ],
     });
   }
 
@@ -337,6 +404,11 @@ async function handleRequest(request, env, requestId) {
   if (["tools", "functions", "reasoning"].some((key) => body[key] !== undefined)) {
     fail("Only plain-text translation is supported.", "unsupported_feature", 400);
   }
+
+  if (requestedModel(body.model) === HY_MODEL) return handleHyRequest(body, request, env, requestId);
+
+  const cookie = normaliseCookie(env.DOUBAO_SESSION_ID ?? env.DOUBAO_COOKIE);
+  if (!cookie) fail("Worker secrets are missing or invalid.", "configuration_error", 503);
 
   const model = resolveModelId(body.model);
 

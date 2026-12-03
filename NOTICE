@@ -1,0 +1,43 @@
+doubao-translate
+===============
+
+The 腾讯 Hy (Hunyuan) translation provider in `src/hy/` was written against the
+wire protocol of magpie-hy-translate, and its request/response handling follows
+that project's implementation:
+
+    magpie-hy-translate
+    https://github.com/cdredfox/magpie-hy-translate
+    commit 29b4438
+    Copyright (c) 2026 cdredfox
+    MIT License
+
+Only the protocol facts (the anonymous login endpoint, the SSE frame shape, the
+language codes and the one-retry-on-401 order) are reproduced here; the code in
+this repository is an independent implementation on top of this project's own
+translation kernel, and no Hy-specific code is vendored or bundled.
+
+The MIT text below applies to that upstream project.
+
+----------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 cdredfox
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -130,13 +130,56 @@ export function checkCapabilities(body: object, protocol: string): void   // 不
 
 ### `src/index.mjs`（lead）
 
-导出 `DoubaoTranslatePlugin`（async 函数），组装 `auth` / `config` / `provider` hooks，串起上面四个模块。
+导出 `DoubaoTranslatePlugin`（async 函数，同时是 `default`）与 `HyTranslatePlugin`（`src/hy/plugin.mjs` 的再导出），两个函数**引用不同**：magpie 的 `servers()` 收集入口模块的全部函数导出并按引用去重，因此一个包提供两个供应商；注册后 config、auth、loader、并发各自独立。**失败域例外**：宿主逐函数 `await fn(input, options)` 且不捕获，任一 provider 在构造期抛错会让整包 `loaded: 0`，所以两个入口都不得在构造期抛错：非法数值与空白选项回落默认值，非法目标语言保留到请求期返回 400。数值选项是**包级共享**的（`input.magpie.options(provider)` 只返回 `auth.options` 声明的布尔开关），Hy 的数值键因此带 `hy` 前缀（`hyMaxConcurrency`/`hyRequestTimeoutMs`/`hyTotalTimeoutMs`），不得复用豆包同名键。
+
+`HyTranslatePlugin` 组装同一套 `auth` / `config` / `provider` hooks，但只复用 `protocols` / `units` / `lang` / `errors`，上游换成 `src/hy/upstream.mjs`。
 
 `provider.models(provider, { auth })` 只返回静态模型表，**不得因凭证缺失或过期而失败**：仅当 `auth.type === "api"` 且 `auth.key` 非空时才探活，且探活异常一律吞掉（模型列表照常返回，登录态留到第一次真实请求再报 401）。
 
+### `src/hy/langs.mjs`（hy）
+
+```js
+export const HY_LANGS: readonly string[]      // 38 个上游语言码，繁体是 zh-TR
+export function toHyLang(tag: string): string | null
+export function hyLanguageList(): string       // 错误消息里的可用语言清单
+```
+
+映射只在 `toHyLang` 里发生：插件语言层给的是豆包标签，`zh-Hant/zh-HK/zh-TW → zh-TR`、`en-US → en`、`pt-BR → pt`、`in → id`、`tl → fil`、`es-ES → es`，其余按 base code 回落；映射不到返回 `null`，调用方转 400。
+
+### `src/hy/upstream.mjs`（hy）
+
+```js
+export const HY_BASE = "https://translate.hunyuan.tencent.com"
+export const HY_SCENE = "web_auto"
+export const HY_MAX_CHARS = 10000
+export function createHyAuth({ deviceId, fetchImpl }): { deviceId, authorize, reauthorize }
+export function createSseState(): object
+export function feedSse(state: object, chunk: string): object
+export async function translateSegment({ text, targetLang, auth, signal, fetchImpl }): { text, detected }
+```
+
+- 登录：`POST /api/login/anon`，body `{deviceId}`，头 `x-source: pc_plugin`；返回 `{userId, token, maxAge}`，**`maxAge` 单位是秒**，提前 60 秒失效；`authorize` 单飞，`reauthorize` 强制重登。
+- 翻译：`POST /api/v1/translate`，body `{source_text, source_language:"auto", target_language, scene:"web_auto"}`；401/403 重登后**只重试一次**；`application/json` 走 `translated_text` 回退，否则按 SSE 拼 `choices[0].delta.content`。
+- 错误：`sign_in_expired`(401) / `sign_in_failed`(502) / `upstream_rate_limited`(429) / `upstream_rejected`(400) / `content_filtered`(400) / `empty_translation`(502) / `upstream_bad_response`(502) / `upstream_error`(502)。
+
+### `src/hy/plugin.mjs`（hy）
+
+```js
+export const HY_PROVIDER = "txhy-translate"
+export const HY_BASE_URL = "https://txhy-translate.invalid/v1"
+export const HyTranslatePlugin: (input, rawOptions) => Promise<PluginHooks>
+```
+
+- `auth.single = true`：key 就是 `deviceId`，重新登录替换同一身份，不累积匿名账号。
+- 保真流程与豆包一致：`splitUnits → collectTexts → planBatches({ chars: 10000, maxBatches: 4 }) → rebuild`；单段 > 10000 字符直接 413。
+- Hy 上游没有批量接口：**单元级**并发 `maxConcurrency`（默认 4，取值 1–16），每个单元一次请求；`planBatches` 只用于 4 批 × 10,000 字符的体积校验。豆包仍是每批内串行、批间并发 4。
+- 模型 id 只有 `hy-translation`；缺省或空白取它，`provider/model` 形式取最后一段，其余**字符串** id 返回 404 `model_not_found` 并列出可用模型（与 `resolveEngine` 同语义）；非字符串由公共协议层返回 400 `invalid_request`。
+
 ### Worker 外壳的已知差异（有意保留，不算契约违反）
 
-`worker/src/worker-entry.mjs` 是 Worker 特有的 HTTP 外壳，以下行为只存在于 Worker：请求体上限 **256 KiB**（由 20,000 字符上限推出，`\uXXXX` 转义下最坏约 120 KB）、`assertPlainText` 拒绝 HTML/YAML 包裹（400 `unsupported_input`）、不支持的字段只拒 `tools`/`functions`/`reasoning`、重试固定 1 次、并发 `DOUBAO_MAX_CONCURRENCY` 1–4。插件侧对应行为：2 MiB 上限、不额外校验包裹、`checkCapabilities` 拒更长字段清单、`maxRetries` 可配。改任一侧都要同步 `worker/README.md` 的差异表。
+`src/index.mjs` 是**宿主专用**入口（`node:crypto` 只在这里用），Worker 包只从 `src/doubao.mjs`、`src/hy/plugin.mjs` 等模块取核心；`worker/scripts/build.mjs` 的 `node:` 闸门保证它不会被打进 `worker.js`。
+
+`worker/src/worker-entry.mjs` 是 Worker 特有的 HTTP 外壳。**同一路径分派两个上游**：`/v1/chat/completions` 按 `model` 选择，`hy-translation` 走 Hy（免 Cookie、仍需 `API_KEY`、上限 40,000 字符、并发 4、isolate 内缓存 token），其余走豆包；`/v1/models` 返回 3 个豆包模型加 `hy-translation`。以下行为只存在于 Worker：请求体上限 **256 KiB**（由 20,000 字符上限推出，`\uXXXX` 转义下最坏约 120 KB）、`assertPlainText` 拒绝 HTML/YAML 包裹（400 `unsupported_input`）、不支持的字段只拒 `tools`/`functions`/`reasoning`、重试固定 1 次、并发 `DOUBAO_MAX_CONCURRENCY` 1–4。插件侧对应行为：2 MiB 上限、不额外校验包裹、`checkCapabilities` 拒更长字段清单、`maxRetries` 可配。改任一侧都要同步 `worker/README.md` 的差异表。
 
 ## 3. 错误码表（两形态共用，勿增删）
 
@@ -151,6 +194,17 @@ export function checkCapabilities(body: object, protocol: string): void   // 不
 | 502 | `upstream_auth_error` / `upstream_http_error` / `upstream_network_error` / `upstream_incomplete_result` / `upstream_stream_error` |
 | 503 | `configuration_error` |
 | 504 | `upstream_timeout` |
+
+hy 供应商新增（仅插件形态，Worker 不涉及）：
+
+| status | code |
+| --- | --- |
+| 400 | `target_lang`（未指定或不在 38 码内，消息列出全部码）/ `upstream_rejected` / `content_filtered` |
+| 401 | `sign_in_expired`（带 `X-Magpie-Sign-In: expired`） |
+| 502 | `sign_in_failed` / `empty_translation` / `upstream_error` / `upstream_bad_response` / `upstream_network_error` |
+| 429 | `upstream_rate_limited` |
+
+`usage(getAuth)` 在未登录时返回 `{plan: "匿名（未登录）", windows: []}`，不抛错。
 
 ## 4. 验收（每人自查 + lead 集成）
 
