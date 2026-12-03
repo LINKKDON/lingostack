@@ -1319,6 +1319,16 @@ check(
 
 result = await call("hello", {
   env: noCookieEnv,
+  body: JSON.stringify({ model: "hy", messages: [{ role: "user", content: "hello" }] }),
+});
+check(
+  "Hy accepts the legacy `hy` id and echoes it back",
+  result.status === 200 && result.json?.model === "hy" && result.json?.choices?.[0]?.message?.content === "译:hello",
+  JSON.stringify({ status: result.status, body: result.json }),
+);
+
+result = await call("hello", {
+  env: noCookieEnv,
   body: JSON.stringify({
     model: "hy-translation",
     target_lang: "xx-YY",

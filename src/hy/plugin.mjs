@@ -90,6 +90,13 @@ function parseOptions(raw) {
   };
 }
 
+/** Echo the id the client sent: hosts that compare request and response models
+ * would otherwise flag the alias ("hy") as a silent model switch. */
+function echoModel(model) {
+  const raw = typeof model === "string" ? model.trim() : "";
+  return raw === "" ? MODEL_ID : raw;
+}
+
 function models() {
   return {
     "hy-translation": {
@@ -370,7 +377,8 @@ export const HyTranslatePlugin = async (_input, rawOptions) => {
                 headers: request.headers,
                 options,
               });
-              const model = requireModel(adapted.model);
+              requireModel(adapted.model);
+              const model = echoModel(adapted.model);
               const stripped = stripInstruction(adapted.text);
               const tag = resolveHyTarget({
                 explicit: adapted.target,

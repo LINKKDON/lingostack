@@ -7,8 +7,8 @@
 OpenAI 兼容 · 纯文本 · 无状态 · MIT
 
 ![Node](https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white)
-![Worker](https://img.shields.io/badge/worker.js-38.3%20KB-333333?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-99%20passing-2EA44F?style=flat-square)
+![Worker](https://img.shields.io/badge/worker.js-38.4%20KB-333333?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-100%20passing-2EA44F?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
 </div>
@@ -326,7 +326,7 @@ cp .dev.vars.example .dev.vars      # Windows PowerShell: Copy-Item
 npm run dev                          # wrangler dev，会先跑 npm run build
 ```
 
-`npm run build` = `node scripts/build.mjs`（从 `../src` 打包出 `worker.js`）+ `node --check worker.js`（语法）+ `node test-hardening.mjs`（99 项回归）+ `node check-size.mjs`（≤ 45,000 字节）。
+`npm run build` = `node scripts/build.mjs`（从 `../src` 打包出 `worker.js`）+ `node --check worker.js`（语法）+ `node test-hardening.mjs`（100 项回归）+ `node check-size.mjs`（≤ 45,000 字节）。
 
 > `worker.js` 是生成物，**不要手改**。改逻辑请改根目录 `src/`，再 `npm run build`；`npm run check` 会在 CI/本地校验 `worker.js` 与源码是否同步。回归覆盖语言解析与优先级、CORS、`429`/`Retry-After`、`5xx` 与网络重试、超时与客户端取消、SSE 完整性、批次并发、字幕拆分与上下文模式、`400`/`413` 边界。
 
@@ -357,7 +357,7 @@ npm run dev                          # wrangler dev，会先跑 npm run build
 
 ## 许可
 
-- 当前版本 `0.7.1`，完整历史见 [CHANGELOG.md](CHANGELOG.md)
+- 当前版本 `0.7.2`，完整历史见 [CHANGELOG.md](CHANGELOG.md)
 - 基于上游同源的 Cloudflare Worker 项目（[mu-zi-lee](https://github.com/mu-zi-lee)）独立维护
 - MIT License，见 [LICENSE](LICENSE)
 

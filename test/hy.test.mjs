@@ -305,7 +305,7 @@ test("transport: one retry on a 5xx or a network failure, none on 429", async ()
   assert.equal(calls.length, 1);
 });
 
-test("model ids: hy-translation only, old `hy` is a 404 that lists it", async () => {
+test("model ids: the alias is accepted and echoed back", async () => {
   const { loader } = await harness();
   const call = (model) =>
     loader.fetch(`${HY_BASE_URL}/chat/completions`, {
@@ -314,6 +314,7 @@ test("model ids: hy-translation only, old `hy` is a 404 that lists it", async ()
     });
   const alias = await withFetch(upstream(), () => call("hy"));
   assert.equal(alias.status, 200);
+  assert.equal((await alias.json()).model, "hy");
   const bad = await withFetch(upstream(), () => call("openai/unknown"));
   assert.equal(bad.status, 404);
   assert.match(await bad.text(), /Unsupported model\. Use one of: hy-translation/);

@@ -317,6 +317,19 @@ function requestedModel(model) {
   return raw.slice(raw.lastIndexOf("/") + 1).toLowerCase();
 }
 
+/** `hy` was the id before the rename; hosts that cached the old list still send it. */
+function isHyModel(model) {
+  const raw = typeof model === "string" ? model.trim().toLowerCase() : "";
+  if (raw === "") return false;
+  return raw.split(/[\/:@#\s]+/).some((part) => part === HY_MODEL || part === "hy");
+}
+
+/** Echo the id the client sent so request/response model comparisons match. */
+function echoModel(model) {
+  const raw = typeof model === "string" ? model.trim() : "";
+  return raw === "" ? HY_MODEL : raw;
+}
+
 /** The Hy branch of `/v1/chat/completions`: same path, different upstream. */
 async function handleHyRequest(body, request, env, requestId) {
   const { user, contexts } = pickMessages(body);
@@ -352,13 +365,13 @@ async function handleHyRequest(body, request, env, requestId) {
   });
 
   if (body.stream === true) {
-    return streamCompletion(requestId, content, body.stream_options?.include_usage === true, HY_MODEL);
+    return streamCompletion(requestId, content, body.stream_options?.include_usage === true, echoModel(body.model));
   }
   return json({
     id: `chatcmpl_${requestId.replaceAll("-", "")}`,
     object: "chat.completion",
     created: Math.floor(Date.now() / 1000),
-    model: HY_MODEL,
+    model: echoModel(body.model),
     choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
     usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
   });
@@ -405,7 +418,7 @@ async function handleRequest(request, env, requestId) {
     fail("Only plain-text translation is supported.", "unsupported_feature", 400);
   }
 
-  if (requestedModel(body.model) === HY_MODEL) return handleHyRequest(body, request, env, requestId);
+  if (isHyModel(body.model)) return handleHyRequest(body, request, env, requestId);
 
   const cookie = normaliseCookie(env.DOUBAO_SESSION_ID ?? env.DOUBAO_COOKIE);
   if (!cookie) fail("Worker secrets are missing or invalid.", "configuration_error", 503);
