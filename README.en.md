@@ -453,7 +453,7 @@ Yes — they are independent. The plugin reads magpie's `getAuth()`; the Worker 
 
 This project stands on the shoulders of others:
 
-- The **Doubao translation kernel** is derived from [mu-zi-lee/magpie-doubao-translate](https://github.com/mu-zi-lee/magpie-doubao-translate); this repository refactors, extends and maintains it. (Only the Doubao translation core comes from that project — the Worker shape is this repository's own.)
+- The **Doubao translation kernel** is derived from [mu-zi-lee/magpie-doubao-translate](https://github.com/mu-zi-lee/magpie-doubao-translate); this repository refactors, extends and maintains it.
 - **Protocol adaptation and the plugin contract** reference [yetone/magpie](https://github.com/yetone/magpie).
 - The **Hy implementation** references [cdredfox/magpie-hy-translate](https://github.com/cdredfox/magpie-hy-translate) (MIT); attribution is in [NOTICE](./NOTICE).
 
