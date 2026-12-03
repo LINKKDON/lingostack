@@ -34,6 +34,8 @@ export const upstreamError = (message, code = "upstream_http_error", status = 50
 export function errorType(status) {
   if (status === 429) return "rate_limit_error";
   if (status === 401) return "authentication_error";
+  // 499 is "the caller went away", not "the caller asked for something invalid".
+  if (status === 499) return "request_cancelled";
   if (status < 500) return "invalid_request_error";
   return "api_error";
 }

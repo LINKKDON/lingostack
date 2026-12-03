@@ -28,6 +28,7 @@ import { readFileSync } from "node:fs";
 
 import { DoubaoTranslatePlugin } from "../src/index.mjs";
 import { KNOWN_LANGS, normalizeLanguage } from "../src/lang.mjs";
+import { errorType } from "../src/errors.mjs";
 
 /* ------------------------------------------------------------------ setup */
 
@@ -616,4 +617,62 @@ test("concurrent translated turns are allowed to overlap", async () => {
   // This is a translation API: throughput matters, so calls must NOT be
   // serialised through a queue (the old default of 1 was rolled back to 4).
   assert.equal(maxInFlight, 2, "two independent turns must reach upstream together");
+});
+
+/* ---------------------------------------------------- 6. options and aborts */
+
+/** Peak number of upstream calls in flight for one request. */
+async function peakConcurrency(options, lines) {
+  let inFlight = 0;
+  let peak = 0;
+  const { auth } = await makePlugin(options);
+  await withFetch(
+    async (_url, init) => {
+      const body = JSON.parse(init.body);
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return new Response(sse(echoItems(body.raw_text)), { status: 200 });
+    },
+    async () => {
+      const result = await call(auth, "/v1/chat/completions", chat(lines.join("\n")));
+      assert.equal(result.status, 200, result.text.slice(0, 200));
+    },
+  );
+  return peak;
+}
+
+test("maxConcurrency is capped by the four-batch ceiling", async () => {
+  // 200 lines is the maximum input and always plans exactly four batches, so
+  // the option can never buy more than four parallel calls; a value above 4
+  // used to be accepted and silently inert.
+  const lines = Array.from({ length: 200 }, (_, index) => `line ${index}`);
+  assert.equal(await peakConcurrency({ maxConcurrency: 1 }, lines), 1);
+  assert.equal(await peakConcurrency({ maxConcurrency: 3 }, lines), 3);
+  assert.equal(await peakConcurrency({}, lines), 4);
+  assert.equal(await peakConcurrency({ maxConcurrency: 8 }, lines), 4);
+});
+
+test("an already-aborted request answers 499 instead of throwing", async () => {
+  const { auth } = await makePlugin();
+  const controller = new AbortController();
+  controller.abort();
+  const response = await auth.fetch(`${ORIGIN}/v1/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(chat("hello")),
+    signal: controller.signal,
+  });
+  assert.equal(response.status, 499);
+  const body = await response.json();
+  assert.equal(body.error.code, "request_cancelled");
+  assert.equal(body.error.type, "request_cancelled");
+});
+
+test("errorType maps 499 to request_cancelled, not invalid_request_error", () => {
+  assert.equal(errorType(499), "request_cancelled");
+  assert.equal(errorType(400), "invalid_request_error");
+  assert.equal(errorType(429), "rate_limit_error");
+  assert.equal(errorType(502), "api_error");
 });

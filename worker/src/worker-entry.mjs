@@ -39,8 +39,14 @@ const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache
 const SSE_HEADERS = { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" };
 
 // Limits mirror the plugin so both shapes of the project refuse oversized input
-// with the same code.
-const MAX_BODY_BYTES = 64 * 1024;
+// with the same code. The body ceiling is *not* the plugin's 2 MiB: a Worker
+// should stay cheap to abuse, so it is derived from MAX_TOTAL_CHARS instead.
+// 20,000 UTF-16 code units are at most 60,000 bytes as raw UTF-8, but a client
+// that escapes non-ASCII (`json.dumps` does by default) sends 6 bytes per unit,
+// i.e. ~120,000 bytes for the same text. 256 KiB clears that with room for the
+// JSON envelope, so the character limit — not the byte limit — is what refuses
+// over-long input.
+const MAX_BODY_BYTES = 256 * 1024;
 const MAX_TOTAL_CHARS = 20_000;
 const MAX_UNIT_CHARS = 10_000;
 const MAX_UNITS = 200;
@@ -53,10 +59,29 @@ const OVERALL_TIMEOUT_MS = 90_000;
 const REQUEST_TIMEOUT_MS = 45_000;
 const DEFAULT_CONCURRENCY = 4;
 
-const MODEL_LOOKUP = new Map();
-for (const [id, service] of Object.entries(ENGINES)) MODEL_LOOKUP.set(id.toLowerCase(), { id, service });
-for (const [alias, canonical] of Object.entries(MODEL_ALIASES)) {
-  MODEL_LOOKUP.set(alias.toLowerCase(), { id: canonical, service: ENGINES[canonical] });
+/**
+ * Canonical model id for a request. Mirrors the plugin's `resolveEngine`: the
+ * id is case-insensitive, the old `doubao-ai` alias still resolves, and a
+ * `provider/model` form is accepted so an OpenAI client that prefixes the
+ * provider (as it does for the plugin) gets the same answer from both shapes.
+ */
+function resolveModelId(raw) {
+  // Only a missing or blank `model` means "use the default". Anything else is
+  // matched, and a miss is a 404 — including `provider/`, whose last segment is
+  // empty. Falling back to the default there would answer a request for an
+  // unknown model with a translation in the default engine.
+  const requested = typeof raw === "string" ? raw.trim() : "";
+  if (!requested) return { id: DEFAULT_MODEL, service: ENGINES[DEFAULT_MODEL] };
+  const name = Object.hasOwn(ENGINES, requested)
+    ? requested
+    : requested.slice(requested.lastIndexOf("/") + 1);
+  const key = name.toLowerCase();
+  const canonical =
+    Object.keys(ENGINES).find((id) => id.toLowerCase() === key) ?? MODEL_ALIASES[key];
+  if (canonical === undefined) {
+    fail(`Unsupported model. Use one of: ${Object.keys(ENGINES).join(", ")}.`, "model_not_found", 404);
+  }
+  return { id: canonical, service: ENGINES[canonical] };
 }
 
 /** Throw a ServiceError the top-level handler will turn into an OpenAI error body. */
@@ -313,8 +338,7 @@ async function handleRequest(request, env, requestId) {
     fail("Only plain-text translation is supported.", "unsupported_feature", 400);
   }
 
-  const model = MODEL_LOOKUP.get(String(body.model ?? DEFAULT_MODEL).toLowerCase());
-  if (!model) fail(`Unknown model. Use one of: ${Object.keys(ENGINES).join(", ")}.`, "model_not_found", 404);
+  const model = resolveModelId(body.model);
 
   const scene = resolveScene(request, env);
   const { target, segments, nodes, stitched, batches } = planRequest(body, request, env);

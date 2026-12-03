@@ -32,7 +32,7 @@ export class ServiceError extends Error { code; status; param; retryable; header
 export const invalid = (message, code = "invalid_request", param = null) => ServiceError
 export const configError = (message, code = "configuration_error") => ServiceError
 export const upstreamError = (message, code = "upstream_http_error", status = 502, headers = null) => ServiceError
-export function errorType(status): string            // 429→rate_limit_error, 401→authentication_error, <500→invalid_request_error, else api_error
+export function errorType(status): string            // 429→rate_limit_error, 401→authentication_error, 499→request_cancelled, <500→invalid_request_error, else api_error
 export function errorPayload(error, fallback?): { status, headers, body: { error: { message, type, code, param } } }
 export function abortError(error, { timeoutSignal, requestSignal }): ServiceError | null
 ```
@@ -90,9 +90,10 @@ export function rebuildCues(nodes: Node[], results: string[]): string
 
 ```js
 export const BASE_ORIGIN = "https://www.doubao.com"
-export const DESKTOP_PARAMS: Readonly<Record<string, string>>    // 豆包官方浏览器扩展（v1.38.0）固定查询参数：aid=586864、real_aid=586864、device_platform=web、version=1.38.0、version_code=20800、pc_version=1.38.0、pkg_type=release_version、is_new_user=0、language=zh、browser_language=zh-CN、region=CN、sys_region=CN、samantha_web=1、use-olympus-account=1，外加每次随机的 tea_uuid（18 位数字）与 web_tab_id（UUID v4）
+export const DESKTOP_PARAMS: Readonly<Record<string, string>>    // 豆包官方浏览器扩展（v1.38.0）的**固定**查询参数：aid=586864、real_aid=586864、device_platform=web、version=1.38.0、version_code=20800、pc_version=1.38.0、pkg_type=release_version、is_new_user=0、language=zh、browser_language=zh-CN、region=CN、sys_region=CN、samantha_web=1、use-olympus-account=1。**不含** tea_uuid / web_tab_id
+export function desktopParams(extra?): Record<string, string>    // 固定块 + **每次调用新生成**的 tea_uuid（18 位数字）与 web_tab_id（UUID v4），按扩展的键序输出，extra 追加在后
 export const EXTENSION_VERSION = "1.38.0"          // 伪装对齐的扩展版本
-export const UPSTREAM_URL = "https://www.doubao.com/samantha/plugin/stream_article_translate?<DESKTOP_PARAMS>"   // 绝不能是裸路径
+export const buildUpstreamUrl = () => string    // 每次调用返回带新 desktopParams 的完整 URL；绝不能是裸路径
 export const USER_AGENT: string                        // Chrome/147 Windows，替代 Node 默认的 `node`
 export const BROWSER_HEADERS: Readonly<Record<string, string>>   // UA / Origin / Referer / accept-language / sec-ch-ua* / sec-fetch-* / agw-js-conv: str
 export const ENGINES: Record<string, string>          // { "doubao-ai-translation": "1", "volcengine-translate": "0", "microsoft-translator": "3" }
@@ -100,7 +101,7 @@ export const MODEL_ALIASES: Record<string, string>    // { "doubao-ai": "doubao-
 export const DEFAULT_MODEL = "doubao-ai-translation"
 export function resolveEngine(model?: string): string             // 未知 model 抛 ServiceError 404 model_not_found；model id 大小写不敏感，并接受 provider/model 形式
 export function validateCookie(raw: string): string                // 接受三种粘贴形式：裸 sessionid 值（自动补 "sessionid="）、Cookie header、浏览器导入的 Cookie JSON（转 header）；拒绝 CR/LF 注入；只要求 sessionid 或 sessionid_ss；畸形的 header（空值、`=` 两侧带空格、缺 `=` 的段）会被重建为规范形式而非原样透传；失败抛 configError
-export const ACCOUNT_INFO_URL: string                             // 豆包 /passport/account/info/v2/ 端点（同样带 DESKTOP_PARAMS + account_sdk_source/sdk_version）
+export const buildAccountInfoUrl = () => string                   // 豆包 /passport/account/info/v2/ 端点（同样每次新参数块 + account_sdk_source/sdk_version）
 export async function fetchAccountInfo({ cookie, fetchImpl, signal }): Promise<{ uid: string, name: string }>
 // 校验 Cookie 并自动取账号名：会话有效返回 { uid, name(screen_name 优先) }；会话过期/访问者/非 2xx 抛 ServiceError 401 upstream_auth_error
 export function buildUpstreamBody({ texts, target, engine, scene }): object
@@ -110,7 +111,7 @@ export function parseUpstreamStream(text: string, expected: number): string[]   
 
 `translateBatch` 必须实现：上游 5xx 重试 1 次（200–399ms 随机退避）；429 → `upstream_rate_limit` 并透传合法 `retry-after`；空 body → `upstream_incomplete_result`；`{"code":710012001}` → `upstream_auth_error`；`{"code":710022002}` / `{"code":710022013}` → `upstream_quota_exceeded`(429)；超时 → `upstream_timeout`(504)；客户端断开 → 499。
 
-**伪装要求（合规观察点）**：本插件伪装的是豆包**官方浏览器扩展**的翻译接口（不是桌面端）。所有上游请求（翻译与账号查询）必须带 `DESKTOP_PARAMS` 查询串和 `BROWSER_HEADERS`（`Referer: https://www.doubao.com/`、`Accept: text/event-stream`、`agw-js-conv: str`）；Node 默认 `User-Agent: node` 是最明显的特征，绝不能裸发。上游调用按 `maxConcurrency`（默认 `4`）并发，保证翻译吞吐。
+**伪装要求（合规观察点）**：本插件伪装的是豆包**官方浏览器扩展**的翻译接口（不是桌面端）。所有上游请求（翻译与账号查询）必须带 `desktopParams()` 生成的查询串和 `BROWSER_HEADERS`（`Referer: https://www.doubao.com/`、`Accept: text/event-stream`、`agw-js-conv: str`）；Node 默认 `User-Agent: node` 是最明显的特征，绝不能裸发。上游调用按 `maxConcurrency`（默认 `4`，取值 1–4）并发，保证翻译吞吐；上限来自 `planBatches` 的 4 批上限，更大的值没有意义。`tea_uuid` / `web_tab_id` **必须每个请求重新生成**：模块级常量在 Worker 里等于整个 isolate 共用一个 id，反而成为跨用户关联特征。
 
 ### `src/protocols.mjs`（agent: protocols）
 
@@ -132,6 +133,10 @@ export function checkCapabilities(body: object, protocol: string): void   // 不
 导出 `DoubaoTranslatePlugin`（async 函数），组装 `auth` / `config` / `provider` hooks，串起上面四个模块。
 
 `provider.models(provider, { auth })` 只返回静态模型表，**不得因凭证缺失或过期而失败**：仅当 `auth.type === "api"` 且 `auth.key` 非空时才探活，且探活异常一律吞掉（模型列表照常返回，登录态留到第一次真实请求再报 401）。
+
+### Worker 外壳的已知差异（有意保留，不算契约违反）
+
+`worker/src/worker-entry.mjs` 是 Worker 特有的 HTTP 外壳，以下行为只存在于 Worker：请求体上限 **256 KiB**（由 20,000 字符上限推出，`\uXXXX` 转义下最坏约 120 KB）、`assertPlainText` 拒绝 HTML/YAML 包裹（400 `unsupported_input`）、不支持的字段只拒 `tools`/`functions`/`reasoning`、重试固定 1 次、并发 `DOUBAO_MAX_CONCURRENCY` 1–4。插件侧对应行为：2 MiB 上限、不额外校验包裹、`checkCapabilities` 拒更长字段清单、`maxRetries` 可配。改任一侧都要同步 `worker/README.md` 的差异表。
 
 ## 3. 错误码表（两形态共用，勿增删）
 

@@ -1172,6 +1172,123 @@ check(
   JSON.stringify({ status: result.status, called: seen() !== null }),
 );
 
+// --- Request body ceiling vs the character limit ---------------------------
+//
+// A body may be up to 20,000 characters. Raw UTF-8 for that is at most 60 KB,
+// but a client that escapes non-ASCII (`json.dumps` does by default) sends six
+// bytes per UTF-16 code unit, i.e. ~120 KB. A 64 KiB body ceiling used to turn
+// a perfectly legal request into `413 request_too_large`; the ceiling is now
+// derived from the character limit, so the character check is what refuses.
+
+function escapedBody(lines) {
+  const content = lines.join("\n");
+  return JSON.stringify({ model: "doubao-ai-translation", messages: [{ role: "user", content }] }).replace(
+    /[\u0080-\uffff]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+const cjkLine = "翻".repeat(100);
+const legal = escapedBody(Array.from({ length: 198 }, () => cjkLine));
+calls = 0;
+globalThis.fetch = async (_url, init) => {
+  calls += 1;
+  const body = JSON.parse(init.body);
+  return upstream(body.raw_text.map((_, index) => ({ index, res: `T${index}` })));
+};
+result = await call("", { body: legal });
+check(
+  "a 20,000-character body escaped as \\uXXXX is accepted, not 413",
+  result.status === 200 && calls === 4,
+  JSON.stringify({ status: result.status, calls, bytes: legal.length }),
+);
+
+// Exactly 20,000 UTF-16 code units, including surrogate pairs: 199 CJK lines of
+// 99 (19,701) + 199 newlines + 50 emoji (100 units) = 20,000. The escaped body
+// is ~119 KB, which the old 64 KiB ceiling refused.
+const exactUnits = Array.from({ length: 199 }, () => "翻".repeat(99));
+exactUnits.push("😀".repeat(50));
+const exactText = exactUnits.join("\n");
+const exact = JSON.stringify({ model: "doubao-ai-translation", messages: [{ role: "user", content: exactText }] })
+  .replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+calls = 0;
+globalThis.fetch = async (_url, init) => {
+  calls += 1;
+  const body = JSON.parse(init.body);
+  return upstream(body.raw_text.map((_, index) => ({ index, res: `T${index}` })));
+};
+result = await call("", { body: exact });
+check(
+  "a body of exactly 20,000 code units (with surrogate pairs) is accepted",
+  result.status === 200 && calls === 4 && exactText.length === 20_000,
+  JSON.stringify({ status: result.status, calls, units: exactText.length, bytes: exact.length }),
+);
+
+const oversized = escapedBody(Array.from({ length: 201 }, () => cjkLine));
+calls = 0;
+result = await call("", { body: oversized });
+check(
+  "an escaped body over the character limit is 413 request_too_large",
+  result.status === 413 && result.json?.error?.code === "request_too_large" && calls === 0,
+  JSON.stringify({ status: result.status, calls, body: result.json }),
+);
+
+// --- Model ids -----------------------------------------------------------------
+
+seen = captureUpstream();
+result = await call("hello", {
+  body: JSON.stringify({
+    model: "doubao-translation/volcengine-translate",
+    messages: [{ role: "user", content: "hello" }],
+  }),
+});
+check(
+  "a provider-prefixed model id resolves to the canonical id",
+  result.status === 200 &&
+    result.json?.model === "volcengine-translate" &&
+    seen()?.body.translate_service === "0",
+  JSON.stringify({ status: result.status, model: result.json?.model, service: seen()?.body.translate_service }),
+);
+
+calls = 0;
+result = await call("hello", {
+  body: JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "hello" }] }),
+});
+check(
+  "an unknown model is still 404 model_not_found",
+  result.status === 404 && result.json?.error?.code === "model_not_found" && calls === 0,
+  JSON.stringify({ status: result.status, calls }),
+);
+
+// Edge ids must match the plugin's `resolveEngine` exactly: a blank value means
+// "default", but a provider prefix with an empty tail (`provider/`, `/`) is an
+// unknown model, and non-string values are treated as blank — never as an id.
+for (const model of ["/", "doubao-translation/", "///", "  "]) {
+  calls = 0;
+  result = await call("hello", {
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "hello" }] }),
+  });
+  const isDefault = model.trim() === "";
+  check(
+    `model ${JSON.stringify(model)} is ${isDefault ? "the default engine" : "404 model_not_found"}`,
+    isDefault
+      ? result.status === 200 && result.json?.model === "doubao-ai-translation"
+      : result.status === 404 && result.json?.error?.code === "model_not_found" && calls === 0,
+    JSON.stringify({ status: result.status, model: result.json?.model, calls }),
+  );
+}
+
+for (const model of [1, true, {}, ["doubao-ai"]]) {
+  result = await call("hello", {
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "hello" }] }),
+  });
+  check(
+    `a non-string model (${JSON.stringify(model)}) falls back to the default engine`,
+    result.status === 200 && result.json?.model === "doubao-ai-translation",
+    JSON.stringify({ status: result.status, model: result.json?.model }),
+  );
+}
+
 globalThis.fetch = originalFetch;
 await new Promise((resolve) => setTimeout(resolve, 20));
 check(

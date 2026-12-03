@@ -1,9 +1,27 @@
 {
   "name": "doubao-translate",
-  "version": "0.5.0",
+  "version": "0.6.1",
   "description": "Doubao web translation as a magpie plugin: 180 target languages, server-held %% separators, three protocols, three engines. The Cloudflare Worker build lives in worker/.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LINKKDON/doubao-translate.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LINKKDON/doubao-translate/issues"
+  },
+  "homepage": "https://github.com/LINKKDON/doubao-translate#readme",
+  "keywords": [
+    "magpie",
+    "magpie-plugin",
+    "translation",
+    "doubao",
+    "read-frog",
+    "immersive-translate",
+    "openai-compatible",
+    "cloudflare-workers"
+  ],
   "main": "./src/index.mjs",
   "exports": {
     ".": "./src/index.mjs",

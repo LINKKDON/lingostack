@@ -138,9 +138,11 @@ function splitSubtitle(text) {
 }
 
 /**
- * `subtitle-context` is an alias of `subtitle`: the whole batch already travels
- * upstream as one `raw_text` array, so the model sees every cue's context. The
- * name is kept only because Read Frog already sends it.
+ * Accept the three documented mode names. `subtitle-context` is *not* an alias
+ * for `subtitle` — it selects the sentence-stitching path, which `index.mjs`
+ * drives by calling `mergeCues` / `collectCues` / `rebuildCues` instead of
+ * `collectTexts` / `rebuild`. This function only normalises the name; the
+ * stitching itself lives in the section further down.
  * @param {unknown} mode
  * @returns {"default" | "subtitle" | "subtitle-context"}
  */

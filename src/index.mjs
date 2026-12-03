@@ -96,7 +96,9 @@ function parseOptions(rawOptions) {
   return {
     targetLang,
     scene: pickInt(raw.scene, DEFAULTS.scene, { min: 1, max: 6 }),
-    maxConcurrency: pickInt(raw.maxConcurrency, DEFAULTS.maxConcurrency, { min: 1, max: 1000 }),
+    // `planBatches` never produces more than four batches, so anything above 4
+    // would be silently inert; the ceiling is the batch ceiling, not a guess.
+    maxConcurrency: pickInt(raw.maxConcurrency, DEFAULTS.maxConcurrency, { min: 1, max: 4 }),
     requestTimeoutMs: pickInt(raw.requestTimeoutMs, DEFAULTS.requestTimeoutMs, {
       min: 1000,
       max: 600000,
@@ -428,7 +430,9 @@ export const DoubaoTranslatePlugin = async (input, rawOptions) => {
                 }),
               );
             } catch (error) {
-              if (request.signal.aborted) throw request.signal.reason;
+              // A client that hung up before the work started is still a 499,
+              // not a thrown AbortError escaping the hook: `abortError` reads
+              // `request.signal` and answers `request_cancelled` either way.
               const aborted = abortError(error, { requestSignal: request.signal });
               return failure(aborted ?? error, protocol);
             }

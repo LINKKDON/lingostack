@@ -1,6 +1,6 @@
 {
   "name": "doubao-translate-worker",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "Cloudflare Worker build of doubao-translate: OpenAI-compatible /v1/chat/completions and /v1/models over Doubao web translation.",
   "type": "module",

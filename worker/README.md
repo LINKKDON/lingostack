@@ -7,8 +7,8 @@
 OpenAI 兼容 · 纯文本 · 无状态 · MIT
 
 ![Node](https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white)
-![Worker](https://img.shields.io/badge/worker.js-28.3%20KB-333333?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-83%20passing-2EA44F?style=flat-square)
+![Worker](https://img.shields.io/badge/worker.js-28.6%20KB-333333?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-96%20passing-2EA44F?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
 </div>
@@ -47,8 +47,24 @@ Worker 接收 OpenAI Chat Completions 请求，把正文拆成翻译单元发往
 | 访问范围 | 有公网地址，多设备可用 | 只在本机 |
 | 鉴权 | `API_KEY` | magpie 宿主 |
 | 协议 | OpenAI Chat | OpenAI Chat / Responses / Anthropic |
-| 目标语言 | 141 个语言名 | 180 个 |
+| 目标语言 | 180 个语言标签（同一套表） | 180 个 |
+| 请求体上限 | 256 KiB（见下） | 2 MiB |
 | 源码 | `worker/worker.js`（构建产物） | `src/`（唯一真源） |
+
+### 与插件形态的差异
+
+两边共用同一份内核，差异只在 Worker 特有的 HTTP 外壳上。以下是**有意保留**的不同，不是缺陷：
+
+| 行为 | Worker | 插件 |
+| --- | --- | --- |
+| 请求体上限 | 256 KiB：由 20,000 字符上限推出（非 ASCII 被 `\uXXXX` 转义时 6 字节/码元，最坏约 120 KB），因此拒绝超长输入的是字符检查而不是字节检查 | 2 MiB，宿主已经限制了请求体 |
+| HTML / YAML 包裹 | `400 unsupported_input`：上游只吃纯文本，包裹层会被当成正文 | 不额外校验，交给上游 |
+| 不支持的字段 | 只拒 `tools` / `functions` / `reasoning` | `checkCapabilities` 拒更长的一串（`previous_response_id`、`conversation`、`background`、结构化 `response_format`、`n > 1` 等） |
+| 重试 | 固定 1 次（5xx / 网络异常） | `maxRetries` 可配，默认 1 |
+| 并发 | `DOUBAO_MAX_CONCURRENCY` 1–4 | `maxConcurrency` 1–4（4 批上限决定） |
+| 模型 id | 大小写不敏感、支持 `doubao-ai` 别名与 `provider/model` 前缀 | 同上 |
+
+> 之前这里写的「141 个语言名」是单源重构前手抄内核的残留数字；现在 Worker 直接调用 `src/lang.mjs` 的 `resolveTargetLanguage`，与插件完全同表。
 
 <a id="disclaimer"></a>
 
@@ -238,7 +254,7 @@ print(resp.choices[0].message.content)
 
 | 项目 | 上限 | 超出 |
 | --- | --- | --- |
-| HTTP 请求体 | 64 KiB | `413 request_too_large` |
+| HTTP 请求体 | 256 KiB（`\uXXXX` 转义下仍容纳 20,000 字符） | `413 request_too_large` |
 | 翻译正文总长 | 20,000 字符 | `413 request_too_large` |
 | 单行 / 单条字幕 / 上下文组 | 10,000 字符 | `413 request_too_large` |
 | 非空翻译单元 | 200 个 | `413 request_too_large` |
@@ -328,7 +344,7 @@ npm run dev                          # wrangler dev，会先跑 npm run build
 | `400 unsupported_input` | 模板不是纯文本，换成 `Translate to {{to}}:\n\n{{text}}` |
 | `502 upstream_auth_error` | Cookie 过期，重新取 Cookie 覆盖 |
 | `429 upstream_rate_limit` | 请求太密：`DOUBAO_MAX_CONCURRENCY` 降到 1–2 或按 `Retry-After` 退避 |
-| `413 request_too_large` | 一次发太多：网页每批 ≤ 25 行，字幕单条/组 ≤ 10,000 字符 |
+| `413 request_too_large` | 一次发太多：网页建议每批 25 行左右（硬上限 50 单元/批、4 批），字幕单条/组 ≤ 10,000 字符 |
 | 字幕上下句不连贯 | 客户端没带 `x-doubao-context-mode`，或用了 `subtitle` 而非 `subtitle-context` |
 | 提示词 / 术语表没反应 | 上游只收正文和语言，本就不支持 |
 | 面板改变量线上没变 | 新版本未承接流量，去「部署」页提升到 100% |
@@ -339,7 +355,7 @@ npm run dev                          # wrangler dev，会先跑 npm run build
 
 ## 许可
 
-- 当前版本 `0.6.0`，完整历史见 [CHANGELOG.md](CHANGELOG.md)
+- 当前版本 `0.6.1`，完整历史见 [CHANGELOG.md](CHANGELOG.md)
 - 基于上游同源的 Cloudflare Worker 项目（[mu-zi-lee](https://github.com/mu-zi-lee)）独立维护
 - MIT License，见 [LICENSE](LICENSE)
 

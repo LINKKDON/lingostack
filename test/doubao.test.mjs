@@ -6,8 +6,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  ACCOUNT_INFO_URL,
-  UPSTREAM_URL,
+  buildAccountInfoUrl,
+  buildUpstreamUrl,
+  desktopParams,
   DESKTOP_PARAMS,
   BROWSER_HEADERS,
   ENGINES,
@@ -108,7 +109,7 @@ async function rejectsWith(promise, code, status) {
 test("constants: upstream URL, engine table and default model", () => {
   // The real web client always appends the desktop parameter block; a bare
   // path is a giveaway. Assert both the path and the required query keys.
-  const url = new URL(UPSTREAM_URL);
+  const url = new URL(buildUpstreamUrl());
   assert.equal(url.origin, "https://www.doubao.com");
   assert.equal(url.pathname, "/samantha/plugin/stream_article_translate");
   for (const [key, value] of Object.entries(DESKTOP_PARAMS)) {
@@ -124,6 +125,44 @@ test("constants: upstream URL, engine table and default model", () => {
     "microsoft-translator": "3",
   });
   assert.equal(DEFAULT_MODEL, "doubao-ai-translation");
+});
+
+test("every upstream call carries fresh tea_uuid and web_tab_id", () => {
+  // A module-level constant would randomise these once per process — and once
+  // per isolate under a Worker, i.e. shared by every caller of that isolate.
+  // The extension mints them per tab, so they must be per request here too.
+  const first = desktopParams();
+  const second = desktopParams();
+  assert.match(first.tea_uuid, /^[1-9]\d{17}$/);
+  assert.match(first.web_tab_id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.notEqual(first.tea_uuid, second.tea_uuid);
+  assert.notEqual(first.web_tab_id, second.web_tab_id);
+
+  // The query string keeps the extension's key order, so the disguise does not
+  // depend on how the object was assembled.
+  const keys = [...new URL(buildUpstreamUrl()).searchParams.keys()];
+  assert.deepEqual(keys, [
+    "aid",
+    "device_platform",
+    "tea_uuid",
+    "version",
+    "use-olympus-account",
+    "language",
+    "browser_language",
+    "real_aid",
+    "pkg_type",
+    "is_new_user",
+    "region",
+    "sys_region",
+    "samantha_web",
+    "version_code",
+    "pc_version",
+    "web_tab_id",
+  ]);
+
+  // Two calls never share an id, and the account endpoint gets its own block.
+  assert.notEqual(buildUpstreamUrl(), buildUpstreamUrl());
+  assert.notEqual(new URL(buildAccountInfoUrl()).searchParams.get("tea_uuid"), first.tea_uuid);
 });
 
 test("resolveEngine maps each known model to its translate_service", () => {
@@ -279,7 +318,10 @@ test("fetchAccountInfo returns the uid and screen name", async () => {
   const account = await fetchAccountInfo({ cookie: COOKIE, fetchImpl });
   assert.deepEqual(account, { uid: "123456", name: "Lin" });
   assert.equal(fetchImpl.calls.length, 1);
-  assert.equal(fetchImpl.calls[0].url, ACCOUNT_INFO_URL);
+  assert.equal(
+    fetchImpl.calls[0].url.replace(/\?.*$/, ""),
+    buildAccountInfoUrl().replace(/\?.*$/, ""),
+  );
   assert.equal(fetchImpl.calls[0].init.headers.cookie, COOKIE);
   assert.equal(fetchImpl.calls[0].init.method, "GET");
   assert.equal(fetchImpl.calls[0].init.headers["user-agent"], BROWSER_HEADERS["user-agent"]);
@@ -376,7 +418,7 @@ test("translateBatch posts the documented request and returns aligned strings", 
   assert.equal(fetchImpl.calls.length, 1);
 
   const { url, init } = fetchImpl.calls[0];
-  assert.equal(url, UPSTREAM_URL);
+  assert.equal(url.replace(/\?.*$/, ""), buildUpstreamUrl().replace(/\?.*$/, ""));
   assert.equal(init.method, "POST");
   assert.equal(init.redirect, "manual");
   assert.equal(init.headers["content-type"], "application/json");

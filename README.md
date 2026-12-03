@@ -7,7 +7,8 @@
 OpenAI 兼容 · 纯文本 · 零依赖 · MIT
 
 ![Node](https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-188%20passing-2EA44F?style=flat-square)
+![Tests](https://img.shields.io/badge/tests-195%20passing-2EA44F?style=flat-square)
+![CI](https://github.com/LINKKDON/doubao-translate/actions/workflows/ci.yml/badge.svg)
 ![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
 </div>
@@ -151,7 +152,7 @@ magpie → Plugins 页 → 已安装插件那一行的 Options JSON 编辑器：
 | --- | --- | --- |
 | `targetLang` | `"zh"` | 识别不到目标语言时的兜底 |
 | `scene` | `2` | 上游 `scene`（1–6） |
-| `maxConcurrency` | `4` | 并发上限；翻译 API 需要吞吐，默认 4 路 |
+| `maxConcurrency` | `4` | 并发上限，取值 1–4；上限由 4 批的分批上限决定，填更大的值会回落到 4 |
 | `requestTimeoutMs` | `45000` | 单批上游超时 |
 | `totalTimeoutMs` | `180000` | 整个请求超时 |
 | `authTimeoutMs` | `10000` | 登录校验超时 |
@@ -200,7 +201,7 @@ magpie → Plugins 页 → 已安装插件那一行的 Options JSON 编辑器：
 | 413 | `request_too_large` | 超过限制 |
 | 429 | `upstream_rate_limit` | 豆包限流，透传 `Retry-After` |
 | 429 | `upstream_quota_exceeded` | 账号或匿名会话触发豆包风控配额，稍后重试或换新登录 |
-| 499 | `request_cancelled` | 客户端断开 |
+| 499 | `request_cancelled` | 客户端断开（`error.type` 同样是 `request_cancelled`，不归为请求非法） |
 | 502 | `upstream_http_error` / `upstream_network_error` / `upstream_incomplete_result` / `upstream_stream_error` | 上游异常 |
 | 503 | `configuration_error` | 插件配置错误 |
 | 504 | `upstream_timeout` | 上游超时 |
@@ -220,12 +221,13 @@ magpie → Plugins 页 → 已安装插件那一行的 Options JSON 编辑器：
 ## 开发与测试
 
 ```bash
-node --check src/*.mjs
+for file in src/*.mjs; do node --check "$file"; done   # --check 一次只收一个文件
 node --test test/*.test.mjs      # 必须用 glob，node 24 下传目录会 MODULE_NOT_FOUND
 ```
 
 - 零运行时依赖：`src/` 只 import `./xxx.mjs` 与 `node:` 内置模块。
-- 180 语言扫掠测试使用仓库内 `test/fixtures/rf_langs.json`，离线运行。
+- 180 语言扫掠测试使用仓库内 `test/fixtures/rf_langs.json`，离线运行。这 180 条是陪读蛙发来的**语言标签**（`englishName` / ISO 码），去重后落在 `KNOWN_LANGS` 的 178 个代码上（如 `zh-TW` 与 `zh-Hant` 同码），所以「180/180」指标签全覆盖，不是 180 个独立语言代码。
+- CI（`.github/workflows/ci.yml`）在每次 push / PR 上跑插件测试，并校验 `worker.js` 与 `src/` 同步。
 - 模块接口见 [CONTRACT.md](./CONTRACT.md)。
 
 | 模块 | 职责 |

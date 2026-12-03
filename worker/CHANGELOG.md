@@ -2,6 +2,29 @@
 
 本文件记录本项目的主要变更。版本号与 `package.json` 保持一致。
 
+## v0.6.1
+
+### 修复（独立审查前的自查）
+
+- **请求体上限与字符上限互相矛盾**：`MAX_BODY_BYTES` 由 64 KiB 提到 **256 KiB**。20,000 字符的正文按 UTF-8 最多 60 KB，但客户端若把非 ASCII 转义成 `\uXXXX`（Python `json.dumps` 默认 `ensure_ascii=True`）就是 6 字节/码元，约 120 KB —— 旧上限会在约 10,900 个汉字处返回 `413 request_too_large`，而文档承诺的是 20,000 字符。现在拒绝超长输入的是字符检查，不是字节检查；新增回归用例（198 行 × 100 汉字、转义后 119 KB 通过；恰好 20,000 码元且含代理对通过；201 行仍 413）。
+- **`tea_uuid` / `web_tab_id` 从模块常量改为每请求生成**：模块级常量在 Worker 里等于整个 isolate 共用一个 id，与「每个标签页随机」的伪装目标相反，还会变成跨用户关联特征。新增 `desktopParams()` / `buildUpstreamUrl()` / `buildAccountInfoUrl()`，键序仍按扩展发出的顺序；新增回归用例（两次调用 id 不同、query 键序固定）。
+- **`errorType(499)` 不再归为 `invalid_request_error`**，改为 `request_cancelled`；插件侧客户端在开工前断开时也返回 499 响应，而不是抛出 `AbortError`。
+- **Worker 接受 `provider/model` 形式的模型 id**（如 `doubao-translation/volcengine-translate`），与插件 `resolveEngine` 行为一致；`MODEL_LOOKUP` 换成 `resolveModelId`。
+- **模型解析的空值语义与插件对齐**（审查反馈）：只有缺省或空白 `model` 才回落默认模型；`provider/`、`/` 这类剥离前缀后为空的值是 `404 model_not_found`，非字符串（数字、布尔、对象、数组）按插件行为视为缺省。新增 8 条回归用例。
+
+### 变更
+
+- `maxConcurrency` 上限由 1000 收到 **4**：`planBatches` 最多 4 批，更大的值一直是空转。
+- 插件与 Worker 版本号统一为 **0.6.1**；`package.json` 补 `repository` / `bugs` / `homepage` / `keywords`。
+- 新增 `test/package.test.mjs`：校验内联图标与 `assets/icon.svg` 逐字节一致、manifest 元数据齐全、两形态版本号相同。
+- 新增 `.github/workflows/ci.yml`：push / PR 上跑插件测试、语法检查、零依赖检查，并断言 `worker.js` 与 `src/` 同步。
+
+### 文档
+
+- `worker/README.md`：删掉过期的「141 个语言名」（单源后与插件同表，180 个标签）；新增「与插件形态的差异」表（请求体上限、HTML 守卫、字段校验清单、重试、并发、模型 id）。
+- 根 `README.md`：`maxConcurrency` 标注 1–4 与 4 批上限的关系；说明「180/180」指标签覆盖、去重后 178 个语言代码；499 的 `error.type` 同步。
+- `CONTRACT.md`：更新 `desktopParams` / `buildUpstreamUrl` / `buildAccountInfoUrl` 签名、`errorType` 的 499 映射，并新增「Worker 外壳的已知差异」小节。
+
 ## v0.6.0
 
 ### 重构（单源构建）

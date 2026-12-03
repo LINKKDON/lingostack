@@ -27,9 +27,9 @@ export const BASE_ORIGIN = "https://www.doubao.com";
 // parameter block. A bare path with no query string is a strong tell that the
 // caller is not the real client and is far more likely to be challenged by the
 // risk engine. Kept in the order the extension emits them. `tea_uuid` and
-// `web_tab_id` are per-session random values; `web_id`/`device_id` come from a
-// homepage bootstrap and are omitted here (the endpoint does not require them
-// when a live session Cookie is present).
+// `web_tab_id` are per-request random values (see `desktopParams`);
+// `web_id`/`device_id` come from a homepage bootstrap and are omitted here (the
+// endpoint does not require them when a live session Cookie is present).
 function randomTeaUuid() {
   // Session-correlation id, not a credential: Math.random keeps module load
   // cheap (touching globalThis.crypto costs ~6ms to lazily initialise in Node).
@@ -49,10 +49,19 @@ function randomWebTabId() {
 
 export const EXTENSION_VERSION = "1.38.0";
 
+/**
+ * The extension's *fixed* parameter block, in the order the extension emits it.
+ *
+ * The two values that have to look per-tab — `tea_uuid` and `web_tab_id` — are
+ * deliberately absent: they are generated per request by `desktopParams()`.
+ * Keeping them in a module-level constant (as this file used to) only randomises
+ * them once per process, and under a Worker once per isolate, which means every
+ * caller served by that isolate shares one id — the opposite of what the
+ * disguise is for, and a cross-user correlation signal in its own right.
+ */
 export const DESKTOP_PARAMS = Object.freeze({
   aid: "586864",
   device_platform: "web",
-  tea_uuid: randomTeaUuid(),
   version: EXTENSION_VERSION,
   "use-olympus-account": "1",
   language: "zh",
@@ -65,17 +74,49 @@ export const DESKTOP_PARAMS = Object.freeze({
   samantha_web: "1",
   version_code: "20800",
   pc_version: EXTENSION_VERSION,
-  web_tab_id: randomWebTabId(),
 });
 
+/** Key order of the query string, with the two per-request values in place. */
+const PARAM_ORDER = [
+  "aid",
+  "device_platform",
+  "tea_uuid",
+  "version",
+  "use-olympus-account",
+  "language",
+  "browser_language",
+  "real_aid",
+  "pkg_type",
+  "is_new_user",
+  "region",
+  "sys_region",
+  "samantha_web",
+  "version_code",
+  "pc_version",
+  "web_tab_id",
+];
+
+/**
+ * The full parameter block for one upstream call: the fixed block plus a fresh
+ * `tea_uuid` / `web_tab_id`, in the extension's key order. `extra` keys are
+ * appended after the block.
+ */
+export function desktopParams(extra = {}) {
+  const fresh = { tea_uuid: randomTeaUuid(), web_tab_id: randomWebTabId(), ...extra };
+  const params = {};
+  for (const key of PARAM_ORDER) params[key] = key in fresh ? fresh[key] : DESKTOP_PARAMS[key];
+  for (const key of Object.keys(fresh)) if (!(key in params)) params[key] = fresh[key];
+  return params;
+}
+
 function withParams(path, extra = {}) {
-  const query = new URLSearchParams({ ...DESKTOP_PARAMS, ...extra }).toString();
+  const query = new URLSearchParams(desktopParams(extra)).toString();
   return `${BASE_ORIGIN}${path}?${query}`;
 }
 
-export const UPSTREAM_URL = withParams(
-  "/samantha/plugin/stream_article_translate",
-);
+/** Translate endpoint for one call; a fresh parameter block every time. */
+export const buildUpstreamUrl = () =>
+  withParams("/samantha/plugin/stream_article_translate");
 
 // Browser-shaped headers. Node's default `User-Agent: node` is the single most
 // obvious giveaway that this is not the web client, so every upstream call
@@ -134,10 +175,12 @@ const SESSION_COOKIES = ["sessionid", "sessionid_ss"];
 const BARE_SESSION_ID = /^[A-Za-z0-9._%-]{16,}$/u;
 const STREAM_EVENTS = ["json", "message", "err", "done"];
 
-export const ACCOUNT_INFO_URL = withParams("/passport/account/info/v2/", {
-  account_sdk_source: "web",
-  sdk_version: "2.2.5",
-});
+/** Account-info endpoint for one call; also gets a fresh parameter block. */
+export const buildAccountInfoUrl = () =>
+  withParams("/passport/account/info/v2/", {
+    account_sdk_source: "web",
+    sdk_version: "2.2.5",
+  });
 
 // ---------------------------------------------------------------------------
 // Models, engines, scene and concurrency
@@ -297,7 +340,7 @@ export async function fetchAccountInfo({ cookie, fetchImpl = globalThis.fetch, s
   if (typeof fetchImpl !== "function") {
     throw configError("No fetch implementation is available.");
   }
-  const response = await fetchImpl(ACCOUNT_INFO_URL, {
+  const response = await fetchImpl(buildAccountInfoUrl(), {
     method: "GET",
     redirect: "manual",
     signal,
@@ -692,7 +735,7 @@ export async function translateBatch({
     if (requestSignal?.aborted) throw cancelled();
 
     try {
-      const response = await fetchImpl(UPSTREAM_URL, {
+      const response = await fetchImpl(buildUpstreamUrl(), {
         method: "POST",
         redirect: "manual",
         signal,

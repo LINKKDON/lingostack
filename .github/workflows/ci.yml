@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  plugin:
+    name: plugin (node 24)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Syntax check
+        run: for file in src/*.mjs; do node --check "$file"; done
+      - name: Zero runtime dependencies
+        run: |
+          if grep -rn 'from "[^.]' src | grep -v 'node:'; then
+            echo "src/ must only import relative modules and node: builtins"
+            exit 1
+          fi
+      - name: Tests
+        run: npm test
+
+  worker:
+    name: worker (node 24)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+      # `build` rebuilds worker.js, then runs --check, the hardening suite and
+      # the size guard.
+      - run: npm run build
+      - name: The committed bundle matches src/
+        run: git diff --exit-code -- worker.js
