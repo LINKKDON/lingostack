@@ -453,7 +453,7 @@ cd worker && node scripts/build.mjs && node test-hardening.mjs && node check-siz
 
 本项目站在前人的肩上：
 
-- **豆包翻译内核**源自 [mu-zi-lee/magpie-doubao-translate](https://github.com/mu-zi-lee/magpie-doubao-translate)，本仓库在其基础上重构、扩充并维护（仅豆包翻译内核来自该项目；Worker 形态为本仓库自有实现）；
+- **豆包翻译内核**源自 [mu-zi-lee/magpie-doubao-translate](https://github.com/mu-zi-lee/magpie-doubao-translate)，本仓库在其基础上重构、扩充并维护；
 - **协议适配与插件契约**参考 [yetone/magpie](https://github.com/yetone/magpie)；
 - **Hy 实现**参考 [cdredfox/magpie-hy-translate](https://github.com/cdredfox/magpie-hy-translate)（MIT），署名见 [NOTICE](./NOTICE)。
 
