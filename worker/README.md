@@ -357,7 +357,7 @@ npm run dev                          # wrangler dev，会先跑 npm run build
 
 ## 许可
 
-- 当前版本 `0.7.0`，完整历史见 [CHANGELOG.md](CHANGELOG.md)
+- 当前版本 `0.7.1`，完整历史见 [CHANGELOG.md](CHANGELOG.md)
 - 基于上游同源的 Cloudflare Worker 项目（[mu-zi-lee](https://github.com/mu-zi-lee)）独立维护
 - MIT License，见 [LICENSE](LICENSE)
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+
+- `hy-translation` 兼容旧模型 id `hy`：宿主缓存了改名前的模型列表时不再 404。
+- 模型解析按 `/`、`:`、`@`、`#` 与空白切分后取段匹配，`txhy-translate/hy-translation` 一类前缀写法直接可用。
+- 404 文案带上实际收到的 model 串（`(received "…")`），便于定位宿主传入的写法。
+
 ## 0.7.0
 
 - 新增 `txhy-translate` 供应商：腾讯混元翻译，匿名 `deviceId` 登录，无需账号；

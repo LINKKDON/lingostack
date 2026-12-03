@@ -27,6 +27,8 @@ const MAX_BATCHES = 4;
 const EXPIRED_CODES = new Set(["sign_in_expired", "device_id_missing"]);
 
 const MODEL_ID = "hy-translation";
+// `hy` was the id before the rename; hosts that cached the old list still send it.
+const MODEL_ALIASES = new Set([MODEL_ID, "hy"]);
 
 /** Mirror `resolveEngine`: a missing id means the default, anything else must match. */
 function requireModel(model) {
@@ -36,7 +38,7 @@ function requireModel(model) {
   // provider prefix, a slot suffix or a "provider:model" join. Accept the id
   // whenever one of its segments is the model itself.
   const segments = raw.toLowerCase().split(/[\/:@#\s]+/).filter(Boolean);
-  if (!segments.includes(MODEL_ID)) {
+  if (!segments.some((part) => MODEL_ALIASES.has(part))) {
     throw new ServiceError(
       "model_not_found",
       404,

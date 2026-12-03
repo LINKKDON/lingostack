@@ -127,7 +127,7 @@ Hy 的协议实现参考了 [magpie-hy-translate](https://github.com/cdredfox/ma
 
 豆包三个 id 统一小写，大小写不敏感；旧 id `doubao-ai` 与旧写法 `Doubao-AI-Translation` 仍可用。写错返回 `404 model_not_found` 并列出可用项。
 
-Hy 只有 `hy-translation` 一个模型，接受 `txhy-translate/hy-translation` 这类带供应商前缀的写法。语言用上游的 38 个代码（繁体统一为 `zh-TR`，粤语 `yue`），其余语言返回 400 并列出可用项。
+Hy 只有 `hy-translation` 一个模型，接受 `txhy-translate/hy-translation` 这类带供应商前缀的写法；旧 id `hy` 仍可用（宿主缓存了改名前的模型列表时不会 404）。语言用上游的 38 个代码（繁体统一为 `zh-TR`，粤语 `yue`），其余语言返回 400 并列出可用项。
 
 <a id="subtitles"></a>
 

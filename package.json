@@ -1,6 +1,6 @@
 {
   "name": "magpie-translate",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Doubao web translation and 腾讯 Hy (anonymous) translation in one package: a magpie plugin plus a Cloudflare Worker, sharing one kernel — 180 target languages, server-held %% separators, three protocols.",
   "type": "module",
   "license": "MIT",

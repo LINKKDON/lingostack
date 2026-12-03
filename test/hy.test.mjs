@@ -312,7 +312,9 @@ test("model ids: hy-translation only, old `hy` is a 404 that lists it", async ()
       method: "POST",
       body: JSON.stringify({ model, messages: [{ role: "user", content: "你好" }] }),
     });
-  const bad = await withFetch(upstream(), () => call("hy"));
+  const alias = await withFetch(upstream(), () => call("hy"));
+  assert.equal(alias.status, 200);
+  const bad = await withFetch(upstream(), () => call("openai/unknown"));
   assert.equal(bad.status, 404);
   assert.match(await bad.text(), /Unsupported model\. Use one of: hy-translation/);
   const good = await withFetch(upstream(), () => call("openai/hy-translation"));
