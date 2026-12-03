@@ -7,8 +7,18 @@
 //
 // Protocol reference: magpie-hy-translate (MIT, Copyright (c) 2026 cdredfox).
 
-import { abortError, errorPayload, invalid, ServiceError, tooLarge, upstreamError } from "../errors.mjs";
-import { adaptRequest, protocolOf, renderResponse, renderStream } from "../protocols.mjs";
+import { abortError, invalid, ServiceError, tooLarge, upstreamError } from "../errors.mjs";
+import { LIMITS } from "../limits.mjs";
+import {
+  combineSignals,
+  createClientCache,
+  makeFailure,
+  pickInt,
+  pickString,
+  readAdaptedRequest,
+  timeoutSignal,
+} from "../plugin-kit.mjs";
+import { renderResponse, renderStream } from "../protocols.mjs";
 import { collectTexts, planBatches, rebuild, splitUnits } from "../units.mjs";
 import { languageFromContexts, languageFromInstruction, stripInstruction } from "../lang.mjs";
 import { HY_MAX_CHARS, createHyAuth, translateSegment } from "./upstream.mjs";
@@ -22,8 +32,8 @@ export const HY_PROVIDER = "txhy-translate";
 /** A local origin the gateway can call; the real host only appears in `fetch`. */
 export const HY_BASE_URL = "https://txhy-translate.invalid/v1";
 const PLACEHOLDER_KEY = "hy-anon";
-const MAX_BODY_BYTES = 2 * 1024 * 1024;
-const MAX_BATCHES = 4;
+const MAX_BODY_BYTES = LIMITS.pluginBodyBytes;
+const MAX_BATCHES = LIMITS.batches;
 const EXPIRED_CODES = new Set(["sign_in_expired", "device_id_missing"]);
 
 const MODEL_ID = "hy-translation";
@@ -52,17 +62,11 @@ function requireModel(model) {
 const DEFAULTS = {
   // Same default as Doubao. Hy has no batch endpoint, so this is the only
   // speed lever, but the two providers stay on one number unless overridden.
-  maxConcurrency: 4,
+  maxConcurrency: LIMITS.defaultConcurrency,
   requestTimeoutMs: 60000,
   totalTimeoutMs: 300000,
   targetLang: "zh",
 };
-
-function pickInt(value, fallback, { min, max }) {
-  const n = Number(value);
-  if (!Number.isInteger(n) || n < min || n > max) return fallback;
-  return n;
-}
 
 function parseOptions(raw) {
   const value = raw && typeof raw === "object" ? raw : {};
@@ -71,7 +75,10 @@ function parseOptions(raw) {
   // therefore reads namespaced keys (`hyMaxConcurrency`, …) and falls back to
   // its own defaults, never to the Doubao values under the same plain names.
   return {
-    maxConcurrency: pickInt(value.hyMaxConcurrency, DEFAULTS.maxConcurrency, { min: 1, max: 16 }),
+    maxConcurrency: pickInt(value.hyMaxConcurrency, DEFAULTS.maxConcurrency, {
+      min: 1,
+      max: LIMITS.hyMaxConcurrency,
+    }),
     requestTimeoutMs: pickInt(value.hyRequestTimeoutMs, DEFAULTS.requestTimeoutMs, {
       min: 1000,
       max: 600000,
@@ -83,10 +90,7 @@ function parseOptions(raw) {
     // `targetLang` is the one plain name Hy still honours: both providers
     // default to Chinese, so sharing it is harmless, and users expect the
     // obvious key to work. Numbers stay namespaced.
-    targetLang: typeof (value.hyTargetLang ?? value.targetLang) === "string" &&
-      (value.hyTargetLang ?? value.targetLang).trim()
-      ? (value.hyTargetLang ?? value.targetLang).trim()
-      : DEFAULTS.targetLang,
+    targetLang: pickString(value.hyTargetLang ?? value.targetLang, DEFAULTS.targetLang),
   };
 }
 
@@ -165,43 +169,14 @@ function splitPadding(unit) {
   return { lead, core: unit.slice(lead.length, unit.length - trail.length), trail };
 }
 
-function timeoutSignal(ms) {
-  return typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ms) : undefined;
-}
-
-function combineSignals(...signals) {
-  const usable = signals.filter(Boolean);
-  if (usable.length === 0) return undefined;
-  if (usable.length === 1) return usable[0];
-  if (typeof AbortSignal.any === "function") return AbortSignal.any(usable);
-  return usable[0];
-}
-
-function failure(error, protocol) {
-  const value = error instanceof ServiceError ? error : null;
-  const payload = errorPayload(error, "Hy translation failed.");
-  const expired = value ? EXPIRED_CODES.has(value.code) : false;
-  const status = expired ? 401 : payload.status;
-  const body =
-    protocol === "anthropic"
-      ? { type: "error", error: { type: payload.body.error.type, message: payload.body.error.message } }
-      : payload.body;
-  const headers = { ...payload.headers };
-  if (expired) headers["X-Magpie-Sign-In"] = "expired";
-  return Response.json(body, { status, headers });
-}
+const failure = makeFailure({
+  expiredCodes: EXPIRED_CODES,
+  fallbackMessage: "Hy translation failed.",
+});
 
 /** One auth client per saved identity, so a token survives across requests. */
-const CLIENTS = new Map();
-function clientFor(deviceId) {
-  let client = CLIENTS.get(deviceId);
-  if (!client) {
-    client = createHyAuth({ deviceId });
-    if (CLIENTS.size >= 16) CLIENTS.delete(CLIENTS.keys().next().value);
-    CLIENTS.set(deviceId, client);
-  }
-  return client;
-}
+const CLIENTS = createClientCache(16);
+const clientFor = (deviceId) => CLIENTS.get(deviceId, () => createHyAuth({ deviceId }));
 
 function credentialOf(auth) {
   const key = auth && auth.type === "api" && typeof auth.key === "string" ? auth.key.trim() : "";
@@ -348,33 +323,10 @@ export const HyTranslatePlugin = async (_input, rawOptions) => {
           apiKey: PLACEHOLDER_KEY,
           async fetch(url, init) {
             const request = new Request(url, init);
-            const requestUrl = new URL(request.url);
-            const protocol = protocolOf(requestUrl.pathname);
             try {
-              request.signal.throwIfAborted();
-              if (
-                requestUrl.origin !== new URL(HY_BASE_URL).origin ||
-                request.method !== "POST" ||
-                !protocol
-              ) {
-                throw invalid("Unsupported translation endpoint.");
-              }
-              const raw = await request.text();
-              if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) {
-                throw tooLarge("Translation request is too large.");
-              }
-              let body;
-              try {
-                body = JSON.parse(raw);
-              } catch {
-                throw invalid("Invalid request JSON.");
-              }
-              if (!body || typeof body !== "object" || Array.isArray(body)) {
-                throw invalid("Invalid request body.");
-              }
-
-              const adapted = adaptRequest(protocol, body, {
-                headers: request.headers,
+              const { protocol, adapted } = await readAdaptedRequest(request, {
+                baseURL: HY_BASE_URL,
+                maxBodyBytes: MAX_BODY_BYTES,
                 options,
               });
               requireModel(adapted.model);
@@ -438,7 +390,7 @@ export const HyTranslatePlugin = async (_input, rawOptions) => {
                 aborted?.code === "upstream_timeout"
                   ? upstreamError("Hy request timed out.", "upstream_timeout", 504)
                   : aborted;
-              return failure(timedOut ?? error, protocol);
+              return failure(timedOut ?? error);
             }
           },
         };

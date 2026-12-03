@@ -16,7 +16,7 @@ const HY_LANG_SET = new Set(HY_LANGS);
 const HY_LANG_CANON = new Map(HY_LANGS.map((code) => [code.toLowerCase(), code]));
 
 /** Chinese names for the 38 codes, for the "unsupported language" message. */
-export const HY_LANG_NAMES = Object.freeze({
+const HY_LANG_NAMES = Object.freeze({
   zh: "简体中文",
   "zh-TR": "繁体中文",
   yue: "粤语",

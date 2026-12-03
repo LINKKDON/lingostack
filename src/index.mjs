@@ -7,31 +7,24 @@
 
 import { randomUUID } from "node:crypto";
 
+import { abortError, invalid, ServiceError, tooLarge, upstreamError } from "./errors.mjs";
+import { LIMITS, DOUBAO_MODELS } from "./limits.mjs";
 import {
-  abortError,
-  errorPayload,
-  invalid,
-  ServiceError,
-  tooLarge,
-  upstreamError,
-} from "./errors.mjs";
+  combineSignals,
+  makeFailure,
+  pickInt,
+  pickString,
+  readAdaptedRequest,
+  timeoutSignal,
+} from "./plugin-kit.mjs";
 import {
   fetchAccountInfo,
   resolveEngine,
   translateBatch,
   validateCookie,
 } from "./doubao.mjs";
-import {
-  normalizeLanguage,
-  resolveTargetLanguage,
-  stripInstruction,
-} from "./lang.mjs";
-import {
-  adaptRequest,
-  protocolOf,
-  renderResponse,
-  renderStream,
-} from "./protocols.mjs";
+import { resolveTargetLanguage, stripInstruction } from "./lang.mjs";
+import { renderResponse, renderStream } from "./protocols.mjs";
 import {
   collectCues,
   collectTexts,
@@ -42,32 +35,28 @@ import {
   splitUnits,
 } from "./units.mjs";
 
-export const PROVIDER = "doubao-translation";
+const PROVIDER = "doubao-translation";
 export const BASE_URL = "https://doubao-translation.invalid/v1";
 
 // A placeholder key: the gateway must never see the Doubao Cookie in the
 // Authorization header, so the plugin hands back an opaque constant instead.
 const PLACEHOLDER_KEY = "doubao-translate2api-local";
 
-const MAX_BODY_BYTES = 2 * 1024 * 1024;
-const MAX_TOTAL_CHARS = 20000;
-const MAX_UNIT_CHARS = 10000;
-const MAX_UNITS = 200;
+const MAX_BODY_BYTES = LIMITS.pluginBodyBytes;
+const MAX_TOTAL_CHARS = LIMITS.totalChars;
+const MAX_UNIT_CHARS = LIMITS.unitChars;
+const MAX_UNITS = LIMITS.units;
 // Longest sentence the `subtitle-context` stitcher will build before it starts
 // a new one, so a cue without a sentence terminator cannot swallow the whole
 // document and trip MAX_UNIT_CHARS.
-const MAX_MERGED_CHARS = 800;
+const MAX_MERGED_CHARS = LIMITS.mergedChars;
 
-const MODELS = [
-  { id: "doubao-ai-translation", name: "Doubao AI Translation", engine: "1" },
-  { id: "volcengine-translate", name: "Volcengine Translate", engine: "0" },
-  { id: "microsoft-translator", name: "Microsoft Translator", engine: "3" },
-];
+const MODELS = DOUBAO_MODELS;
 
 const DEFAULTS = {
   targetLang: "zh",
   scene: 2,
-  maxConcurrency: 4,
+  maxConcurrency: LIMITS.defaultConcurrency,
   requestTimeoutMs: 45000,
   totalTimeoutMs: 180000,
   authTimeoutMs: 10000,
@@ -76,29 +65,22 @@ const DEFAULTS = {
   maxRetries: 1,
 };
 
-function pickInt(value, fallback, { min, max }) {
-  const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
-  if (typeof number !== "number" || !Number.isInteger(number)) return fallback;
-  if (number < min || number > max) return fallback;
-  return number;
-}
-
 function parseOptions(rawOptions) {
   const raw = rawOptions && typeof rawOptions === "object" ? rawOptions : {};
   // A bad option must not throw here: the host calls every provider function
   // of a package in one loop, so a construction-time throw would take the
   // other provider down with it. The raw string is kept, so a typo still
   // surfaces at request time as a 400 that names the unsupported language.
-  const targetLang =
-    typeof raw.targetLang === "string" && raw.targetLang.trim()
-      ? raw.targetLang.trim()
-      : DEFAULTS.targetLang;
+  const targetLang = pickString(raw.targetLang, DEFAULTS.targetLang);
   return {
     targetLang,
     scene: pickInt(raw.scene, DEFAULTS.scene, { min: 1, max: 6 }),
     // `planBatches` never produces more than four batches, so anything above 4
     // would be silently inert; the ceiling is the batch ceiling, not a guess.
-    maxConcurrency: pickInt(raw.maxConcurrency, DEFAULTS.maxConcurrency, { min: 1, max: 4 }),
+    maxConcurrency: pickInt(raw.maxConcurrency, DEFAULTS.maxConcurrency, {
+      min: 1,
+      max: LIMITS.maxConcurrency,
+    }),
     requestTimeoutMs: pickInt(raw.requestTimeoutMs, DEFAULTS.requestTimeoutMs, {
       min: 1000,
       max: 600000,
@@ -145,20 +127,7 @@ function cookieFor(auth) {
 }
 
 const EXPIRED_CODES = new Set(["cookie_missing", "cookie_invalid", "upstream_auth_error"]);
-
-function failure(error, protocol) {
-  const value = error instanceof ServiceError ? error : null;
-  const payload = errorPayload(error);
-  const isExpired = value ? EXPIRED_CODES.has(value.code) : false;
-  const status = isExpired ? 401 : payload.status;
-  const body =
-    protocol === "anthropic"
-      ? { type: "error", error: { type: payload.body.error.type, message: payload.body.error.message } }
-      : payload.body;
-  const headers = { ...payload.headers };
-  if (isExpired) headers["X-Magpie-Sign-In"] = "expired";
-  return Response.json(body, { status, headers });
-}
+const failure = makeFailure({ expiredCodes: EXPIRED_CODES });
 
 function withinLimits(text, units) {
   if (text.length > MAX_TOTAL_CHARS) {
@@ -172,18 +141,6 @@ function withinLimits(text, units) {
       throw tooLarge(`A translation unit exceeds ${MAX_UNIT_CHARS} characters.`);
     }
   }
-}
-
-function timeoutSignal(ms) {
-  return typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ms) : undefined;
-}
-
-function combineSignals(...signals) {
-  const usable = signals.filter(Boolean);
-  if (usable.length === 0) return undefined;
-  if (usable.length === 1) return usable[0];
-  if (typeof AbortSignal.any === "function") return AbortSignal.any(usable);
-  return usable[0];
 }
 
 /**
@@ -354,32 +311,10 @@ export const DoubaoTranslatePlugin = async (input, rawOptions) => {
           apiKey: PLACEHOLDER_KEY,
           async fetch(url, init) {
             const request = new Request(url, init);
-            const requestUrl = new URL(request.url);
-            const protocol = protocolOf(requestUrl.pathname);
             try {
-              request.signal.throwIfAborted();
-              if (
-                requestUrl.origin !== new URL(BASE_URL).origin ||
-                request.method !== "POST" ||
-                !protocol
-              ) {
-                throw invalid("Unsupported translation endpoint.");
-              }
-              const raw = await request.text();
-              if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) {
-                throw tooLarge("Translation request is too large.");
-              }
-              let body;
-              try {
-                body = JSON.parse(raw);
-              } catch {
-                throw invalid("Invalid request JSON.");
-              }
-              if (!body || typeof body !== "object" || Array.isArray(body)) {
-                throw invalid("Invalid request body.");
-              }
-              const adapted = adaptRequest(protocol, body, {
-                headers: request.headers,
+              const { protocol, adapted } = await readAdaptedRequest(request, {
+                baseURL: BASE_URL,
+                maxBodyBytes: MAX_BODY_BYTES,
                 options,
               });
               adapted.scene ??= options.scene;
@@ -430,7 +365,7 @@ export const DoubaoTranslatePlugin = async (input, rawOptions) => {
               // not a thrown AbortError escaping the hook: `abortError` reads
               // `request.signal` and answers `request_cancelled` either way.
               const aborted = abortError(error, { requestSignal: request.signal });
-              return failure(aborted ?? error, protocol);
+              return failure(aborted ?? error);
             }
           },
         };

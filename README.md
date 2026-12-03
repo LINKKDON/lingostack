@@ -7,7 +7,7 @@
 装进 [magpie](https://github.com/yetone/magpie) 即用，或部署成 Cloudflare Worker 上的 OpenAI 兼容端点。
 
 [![Node.js](https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/tests-230%20passing-2EA44F?style=flat-square)](#开发与测试)
+[![Tests](https://img.shields.io/badge/tests-220%20passing-2EA44F?style=flat-square)](#开发与测试)
 [![CI](https://github.com/LINKKDON/magpie-translate/actions/workflows/ci.yml/badge.svg)](https://github.com/LINKKDON/magpie-translate/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 
@@ -61,7 +61,7 @@ Hy 的实现参考了 [cdredfox/magpie-hy-translate](https://github.com/cdredfox
 - **无需账号的翻译**：Hy 匿名登录，`deviceId → userId + token`，令牌提前 60 秒自动续期。
 - **字幕缝合**：`subtitle-context` 模式把被切碎的 cue 按句末标点重新拼成整句再译，译完按原 cue 边界摊回去。
 - **保真回填**：空行、`%%`、CRLF、首尾空白、单元顺序全部保留；并发完成顺序不影响结果位置。
-- **三种协议**：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages，请求与响应双向适配。
+- **一个协议，做到位**：只实现 OpenAI Chat Completions（`POST /v1/chat/completions`），magpie、Read Frog、Cherry Studio 与 Worker 都用它；请求与响应双向适配，流式与非流式一致。
 - **两种部署**：插件零部署；Worker 一条 `wrangler deploy`，带 `API_KEY` 鉴权与 CORS。
 - **可观测的错误**：统一错误信封、稳定 `code`、`X-Magpie-Sign-In` 登录态提示。
 
@@ -146,7 +146,7 @@ npx wrangler deploy
 
 | provider | 模型 | 凭证 | 说明 |
 | --- | --- | --- | --- |
-| `doubao-translation` | `doubao-ai-translation` 等三个 | 豆包 Cookie | 质量最好，支持字幕缝合与三种协议 |
+| `doubao-translation` | `doubao-ai-translation` 等三个 | 豆包 Cookie | 质量最好，支持字幕缝合与全套参数 |
 | `txhy-translate` | `hy-translation` | 匿名 `deviceId` | 混元翻译，**无需账号**，单段上限 10,000 字符 |
 
 两个 provider 在 magpie 里是独立条目，注册与运行时状态各自独立；但它们在同一个模块里，共享**同一个失败域**——任何一方在注册期抛错，整个包都会被记为加载失败。所以两边都不在构造期抛错，非法配置一律推迟到请求期报错。
@@ -368,10 +368,12 @@ magpie-translate/
 ├── src/                     # 共享内核（插件与 Worker 共用）
 │   ├── index.mjs            # 豆包供应商：config / auth / provider hook
 │   ├── doubao.mjs           # 豆包上游：扩展协议、三引擎、Cookie、重试
-│   ├── protocols.mjs        # OpenAI Chat / Responses / Anthropic 适配
+│   ├── protocols.mjs        # OpenAI Chat Completions 适配
 │   ├── units.mjs            # 拆包、回填、缝合、分批
 │   ├── lang.mjs             # 语言归一化、指令解析
 │   ├── errors.mjs           # 错误类型与状态码
+│   ├── limits.mjs           # 全部数值上限与模型表的唯一事实源
+│   ├── plugin-kit.mjs       # 两供应商共用的插件骨架
 │   └── hy/                  # 腾讯 Hy 供应商
 │       ├── plugin.mjs       # config / auth / provider hook
 │       ├── upstream.mjs     # 匿名登录、SSE、单段翻译
@@ -396,7 +398,9 @@ magpie-translate/
 | `src/hy/upstream.mjs` | Hy 匿名登录、SSE 解析、单段翻译与错误映射 |
 | `src/hy/langs.mjs` | 插件语言标签 → Hy 38 个上游代码 |
 | `src/hy/plugin.mjs` | Hy 供应商：config / auth / provider hook |
-| `src/protocols.mjs` | OpenAI Chat / Responses / Anthropic 三协议适配与渲染 |
+| `src/protocols.mjs` | OpenAI Chat Completions 单协议适配与渲染 |
+| `src/limits.mjs` | 请求体、字符、单元、批次、并发等数值上限的唯一事实源 |
+| `src/plugin-kit.mjs` | 两个供应商共用的选项解析、loader 闸门、失败响应、客户端缓存 |
 | `src/errors.mjs` | 统一错误类型与状态码映射 |
 | `worker/src/worker-entry.mjs` | Worker 外壳：鉴权、按 model 分派、CORS、`/v1/models` |
 

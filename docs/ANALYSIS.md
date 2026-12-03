@@ -2,6 +2,16 @@
 
 > 基线：`main` @ `ff4973a`（0.7.2）。数据均为实跑或静态统计，非估算。
 
+## 落地情况（0.8.0）
+
+第 1、2 周已完成，并顺带删掉了 Responses / Anthropic 兼容层：
+
+- `src/limits.mjs`（52 行）成为全部数值与模型表的唯一事实源；`test/docs.test.mjs` 比对 README 表，漂移即 CI 失败。
+- `src/plugin-kit.mjs`（108 行）收拢 `pickInt`/`pickString`/`timeoutSignal`/`combineSignals`/`makeFailure`/`createClientCache`/`readAdaptedRequest`；`index.mjs` 464→400 行、`hy/plugin.mjs` 456→408 行。
+- `src/protocols.mjs` 501→342 行，只留 OpenAI Chat Completions。
+- 清理 8 个多余 `export`；版本 0.8.0；测试 220 项、Worker 100 项，`worker.js` 40,784 B。
+- 当前行数：`doubao.mjs` 800、`lang.mjs` 532、`units.mjs` 463、`index.mjs` 400、`protocols.mjs` 342、`hy/plugin.mjs` 408、`hy/upstream.mjs` 301、`plugin-kit.mjs` 108、`hy/langs.mjs` 102、`errors.mjs` 77、`limits.mjs` 52。
+
 ## 摘要
 
 | 优先级 | 事项 | 收益 | 成本 |

@@ -16,6 +16,7 @@
 // the original text and the separators are exactly the rest.
 
 import { tooLarge, upstreamError } from "./errors.mjs";
+import { LIMITS } from "./limits.mjs";
 
 /** The line a client may use on its own to mark a boundary between units. */
 export const BATCH_SEPARATOR = "%%";
@@ -434,7 +435,11 @@ export function rebuildCues(nodes, results) {
  * @returns {string[][]}
  */
 export function planBatches(texts, options = {}) {
-  const { size = 50, chars = 10000, maxBatches = 4 } = options ?? {};
+  const {
+    size = LIMITS.batchSize,
+    chars = LIMITS.batchChars,
+    maxBatches = LIMITS.batches,
+  } = options ?? {};
   const batches = [];
   let current = [];
   let currentLength = 0;

@@ -5,17 +5,18 @@
 // Protocol reference: magpie-hy-translate (MIT, Copyright (c) 2026 cdredfox).
 
 import { ServiceError, invalid, tooLarge, upstreamError } from "../errors.mjs";
+import { LIMITS } from "../limits.mjs";
 
-export const HY_BASE = "https://translate.hunyuan.tencent.com";
+const HY_BASE = "https://translate.hunyuan.tencent.com";
 const LOGIN_PATH = "/api/login/anon";
 const TRANSLATE_PATH = "/api/v1/translate";
 const X_SOURCE = "pc_plugin";
 
 /** The upstream refuses anything else; every request pins this scene. */
-export const HY_SCENE = "web_auto";
+const HY_SCENE = "web_auto";
 
 /** Per-request text ceiling the endpoint itself documents. */
-export const HY_MAX_CHARS = 10000;
+export const HY_MAX_CHARS = LIMITS.hyUnitChars;
 
 /** Renew a token a minute early so a slow batch never races the expiry. */
 const TOKEN_LEAD_MS = 60_000;
@@ -25,7 +26,7 @@ const UA =
   "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 /** A 401 that tells magpie to flag the account (same shape as the Doubao path). */
-export function signInExpired(message = "Hy 匿名登录已失效，请重新登录。") {
+function signInExpired(message = "Hy 匿名登录已失效，请重新登录。") {
   return Object.assign(new ServiceError("sign_in_expired", 401, message), {
     signIn: "expired",
   });

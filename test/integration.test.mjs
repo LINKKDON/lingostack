@@ -270,38 +270,18 @@ test("%% never travels upstream and is rebuilt verbatim", async () => {
   });
 });
 
-/* ----------------------------------------------------- 3. three protocols */
+/* ---------------------------------------------------- 3. one protocol */
 
-test("all three protocol endpoints answer 200 with the right shape", async () => {
+test("the chat endpoint answers 200 with the right shape", async () => {
   const { stub, calls } = recordingStub();
   await withFetch(stub, async () => {
     const { auth } = await makePlugin();
-
-    const chatResponse = await call(auth, "/v1/chat/completions", chat("Hi"));
-    assert.equal(chatResponse.status, 200);
-    assert.equal(chatResponse.json.object, "chat.completion");
-    assert.equal(chatResponse.json.choices[0].message.content, "译[Hi]");
-
-    const responsesResponse = await call(auth, "/v1/responses", {
-      model: "doubao-ai-translation",
-      input: "Hi",
-    });
-    assert.equal(responsesResponse.status, 200);
-    assert.equal(responsesResponse.json.object, "response");
-    assert.equal(responsesResponse.json.output_text, "译[Hi]");
-    assert.equal(responsesResponse.json.output[0].content[0].text, "译[Hi]");
-
-    const anthropicResponse = await call(auth, "/v1/messages", {
-      model: "doubao-ai-translation",
-      messages: [{ role: "user", content: "Hi" }],
-    });
-    assert.equal(anthropicResponse.status, 200);
-    assert.equal(anthropicResponse.json.type, "message");
-    assert.equal(anthropicResponse.json.content[0].type, "text");
-    assert.equal(anthropicResponse.json.content[0].text, "译[Hi]");
+    const response = await call(auth, "/v1/chat/completions", chat("Hi"));
+    assert.equal(response.status, 200);
+    assert.equal(response.json.object, "chat.completion");
+    assert.equal(response.json.choices[0].message.content, "译[Hi]");
   });
-
-  assert.equal(calls.length, 3, "one upstream request per protocol call");
+  assert.equal(calls.length, 1, "one upstream request");
 });
 
 /* -------------------------------------------------------- 4. three engines */

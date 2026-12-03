@@ -7,7 +7,7 @@
 OpenAI 兼容 · 纯文本 · 无状态 · MIT
 
 ![Node](https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white)
-![Worker](https://img.shields.io/badge/worker.js-38.4%20KB-333333?style=flat-square)
+![Worker](https://img.shields.io/badge/worker.js-40.8%20KB-333333?style=flat-square)
 ![Tests](https://img.shields.io/badge/tests-100%20passing-2EA44F?style=flat-square)
 ![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
@@ -46,7 +46,7 @@ Worker 接收 OpenAI Chat Completions 请求，把正文拆成翻译单元发往
 | 部署 | Cloudflare Workers | 装进 magpie，无部署 |
 | 访问范围 | 有公网地址，多设备可用 | 只在本机 |
 | 鉴权 | `API_KEY` | magpie 宿主 |
-| 协议 | OpenAI Chat | OpenAI Chat / Responses / Anthropic |
+| 协议 | OpenAI Chat | OpenAI Chat |
 | 目标语言 | 180 个语言标签（同一套表） | 180 个 |
 | 请求体上限 | 256 KiB（见下） | 2 MiB |
 | 源码 | `worker/worker.js`（构建产物） | `src/`（唯一真源） |
@@ -261,7 +261,7 @@ print(resp.choices[0].message.content)
 | 单行 / 单条字幕 / 上下文组 | 10,000 字符 | `413 request_too_large` |
 | 非空翻译单元 | 200 个 | `413 request_too_large` |
 | 上游批次 | ≤ 4 批（每批 ≤ 50 单元且 ≤ 10,000 字符） | `413 request_too_large` |
-| 上游响应体 / 译文总量 | 512 KiB / 256 KiB | `502 upstream_stream_error` |
+| 译文总量 | 256 KiB | `502 upstream_stream_error` |
 | 单批 / 整个请求超时 | 45 秒 / 90 秒 | `504 upstream_timeout` |
 
 网页翻译建议每批 25 行左右。HTML、YAML、`text` 包装模板会被拒绝（`400 unsupported_input`），但正文里的 `<br>`、`a < b` 不会误判。

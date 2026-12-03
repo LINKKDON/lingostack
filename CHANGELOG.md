@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.0
+
+- **破坏性：移除 OpenAI Responses 与 Anthropic Messages 兼容层**。只剩 `POST /v1/chat/completions`
+  （magpie、Read Frog、Cherry Studio 与 Worker 都只用它）；`/v1/responses`、`/v1/messages` 现在返回 400。
+  `src/protocols.mjs` 从 501 行降到约 300 行。
+- 新增 `src/limits.mjs`：请求体、字符、单元、批次、并发等全部数值与模型表集中为唯一事实源，
+  插件、Worker、README、CONTRACT 都从这里取值。
+- 新增 `test/docs.test.mjs`：直接比对 README / worker README 的限制表与 `limits.mjs`，数值漂移即失败；
+  同时断言文档不再出现已删除的两个协议。
+- 新增 `src/plugin-kit.mjs`：抽出两个供应商重复的选项解析、loader 请求闸门、失败响应、认证客户端缓存、
+  超时/取消信号合并；`index.mjs` 与 `hy/plugin.mjs` 各自删掉一份拷贝。
+- 清理 8 个只在本模块内使用的多余 `export`（`PROVIDER`、`BASE_ORIGIN`/`EXTENSION_VERSION`/`USER_AGENT`、
+  `HY_BASE`/`HY_SCENE`/`signInExpired`、`HY_LANG_NAMES`）。
+- 修正 worker/README 一处漂移：`上游响应体 512 KiB` 实际并不存在，响应总量上限是 256 KiB。
+- 版本同步到 0.8.0；测试 220 项、Worker 回归 100 项，`worker.js` 40,784 B / gzip 15,649。
+
 ## 0.7.2
 
 - 响应里的 `model` 改为回显客户端传入的 id（`hy` 就回 `hy`），避免宿主把别名误判成「换成了别的模型」。

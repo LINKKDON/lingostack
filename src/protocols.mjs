@@ -1,5 +1,7 @@
-// Protocol adaptation for the three HTTP shapes magpie clients speak:
-// OpenAI Chat Completions, OpenAI Responses and Anthropic Messages.
+// Protocol adaptation for the one HTTP shape this package speaks: OpenAI Chat
+// Completions (`POST /v1/chat/completions`). magpie, Read Frog, Cherry Studio
+// and the Worker all use it; the Responses and Anthropic layers were removed
+// because no host called them.
 //
 // This module only *collects* what the caller needs: the plain-text user
 // message, the system/developer context, the raw target language, stream
@@ -8,12 +10,12 @@
 
 import { invalid } from "./errors.mjs";
 
-/** Canonical pathname -> protocol name. Unknown paths are the caller's 400. */
-export const PROTOCOLS = Object.freeze({
-  "/v1/chat/completions": "openai-chat",
-  "/v1/responses": "openai-responses",
-  "/v1/messages": "anthropic",
-});
+/** The only canonical pathname this service answers. */
+export const CHAT_PATH = "/v1/chat/completions";
+const PROTOCOL = "openai-chat";
+
+/** Canonical pathname -> protocol name. Kept for `protocolOf`. */
+export const PROTOCOLS = Object.freeze({ [CHAT_PATH]: PROTOCOL });
 
 const CONTEXT_MODES = new Set(["default", "subtitle", "subtitle-context"]);
 
@@ -24,7 +26,6 @@ const UNSUPPORTED_FIELDS = [
   "tools",
   "functions",
   "function_call",
-  "previous_response_id",
   "conversation",
   "reasoning",
   "reasoning_effort",
@@ -35,7 +36,6 @@ const UNSUPPORTED_FIELDS = [
 ];
 
 const CHAT_ROLES = new Set(["system", "developer", "user", "assistant"]);
-const ANTHROPIC_ROLES = new Set(["user", "assistant"]);
 
 // Per-message fields that imply a tool/audio exchange.
 const MESSAGE_UNSUPPORTED = ["tool_calls", "function_call", "audio", "tool_call_id", "image_url"];
@@ -46,8 +46,8 @@ const PLAIN_TEXT_REQUIRED = "A plain-text user message is required.";
 /* ------------------------------------------------------------------ paths */
 
 /**
- * Map a request pathname to one of the three protocol names, or null.
- * Tolerates a query string, a fragment and trailing slashes.
+ * Map a request pathname to the protocol name, or null. Tolerates a query
+ * string, a fragment and trailing slashes.
  */
 export function protocolOf(pathname) {
   if (typeof pathname !== "string") return null;
@@ -100,9 +100,9 @@ function requireBody(body) {
 
 /**
  * Flatten a `content` value to text. Strings pass through; arrays must contain
- * only accepted text parts (everything else is unsupported input).
+ * only `{ type: "text", text }` parts (everything else is unsupported input).
  */
-function textContent(value, accepted, { nullable = false, field = "content" } = {}) {
+function textContent(value, { nullable = false, field = "content" } = {}) {
   if (value == null) {
     if (nullable) return "";
     throw invalid(PLAIN_TEXT_REQUIRED, "unsupported_input", field);
@@ -113,7 +113,7 @@ function textContent(value, accepted, { nullable = false, field = "content" } = 
   }
   let text = "";
   for (const part of value) {
-    if (!part || typeof part !== "object" || Array.isArray(part) || !accepted.includes(part.type)) {
+    if (!part || typeof part !== "object" || Array.isArray(part) || part.type !== "text") {
       throw invalid("Only plain-text message content is supported.", "unsupported_input", field);
     }
     if (typeof part.text !== "string") {
@@ -125,34 +125,25 @@ function textContent(value, accepted, { nullable = false, field = "content" } = 
 }
 
 /**
- * Walk a message list, collecting system/developer context and the text of the
- * *last* user message. Anything that is not plain text is rejected.
+ * Walk a chat `messages` list, collecting system/developer context and the text
+ * of the *last* user message. Anything that is not plain text is rejected.
  */
-function readMessages(value, { protocol, contexts, field = "messages" }) {
+function readMessages(value, { contexts, field = "messages" }) {
   if (!Array.isArray(value) || value.length === 0) {
     throw invalid("A nonempty message list is required.", "invalid_request", field);
   }
-  const roles = protocol === "anthropic" ? ANTHROPIC_ROLES : CHAT_ROLES;
-  const textTypes = protocol === "openai-responses" ? ["input_text", "text"] : ["text"];
   let user;
   for (const message of value) {
     if (!message || typeof message !== "object" || Array.isArray(message)) {
       throw invalid("Only plain-text messages are supported.", "unsupported_input", field);
     }
-    if (typeof message.role !== "string" || !roles.has(message.role)) {
-      throw invalid("Only plain-text messages are supported.", "unsupported_input", field);
-    }
-    if (message.type != null && message.type !== "message") {
+    if (typeof message.role !== "string" || !CHAT_ROLES.has(message.role)) {
       throw invalid("Only plain-text messages are supported.", "unsupported_input", field);
     }
     for (const key of MESSAGE_UNSUPPORTED) {
       if (hasValue(message[key])) unsupported(key);
     }
-    const accepted =
-      protocol === "openai-responses" && message.role === "assistant"
-        ? [...textTypes, "output_text"]
-        : textTypes;
-    const text = textContent(message.content, accepted, {
+    const text = textContent(message.content, {
       nullable: message.role === "assistant",
       field: "content",
     });
@@ -181,7 +172,7 @@ function sceneOf(raw, param) {
  * Reject everything a translation service cannot honour. Throws a 400
  * `unsupported_feature` naming the offending field.
  */
-export function checkCapabilities(body, protocol) {
+export function checkCapabilities(body) {
   const value = requireBody(body);
   for (const key of UNSUPPORTED_FIELDS) {
     if (hasValue(value[key])) unsupported(key);
@@ -198,16 +189,11 @@ export function checkCapabilities(body, protocol) {
   // `response_format: { type: "text" }` is a no-op for us and stays allowed;
   // anything structured (json_object / json_schema) is not.
   if (hasValue(value.response_format) && value.response_format.type !== "text") unsupported("response_format");
-  if (protocol === "openai-responses" && hasValue(value.text)) {
-    const format = value.text?.format;
-    if (hasValue(format) && format.type !== "text") unsupported("text.format");
-  }
   // Tool/audio payloads can also ride on individual messages (assistant
   // `tool_calls`, a `tool` role turn, an inline image part). Reject them here
   // too so the check is complete without walking the request.
-  for (const list of [value.messages, value.input]) {
-    if (!Array.isArray(list)) continue;
-    for (const message of list) {
+  if (Array.isArray(value.messages)) {
+    for (const message of value.messages) {
       if (!message || typeof message !== "object") continue;
       for (const key of MESSAGE_UNSUPPORTED) {
         if (hasValue(message[key])) unsupported(key);
@@ -218,58 +204,22 @@ export function checkCapabilities(body, protocol) {
 
 /* ------------------------------------------------------- request adaptation */
 
-function collectChat(body) {
-  const contexts = [];
-  const text = readMessages(body.messages, { protocol: "openai-chat", contexts });
-  return { text, contexts, instructions: null };
-}
-
-function collectResponses(body) {
-  const contexts = [];
-  let instructions = null;
-  if (body.instructions != null && body.instructions !== "") {
-    instructions = textContent(body.instructions, ["text", "input_text"], { field: "instructions" });
-    contexts.push(instructions);
-  }
-  let text;
-  if (typeof body.input === "string") text = body.input;
-  else if (body.input == null) throw invalid(PLAIN_TEXT_REQUIRED, "unsupported_input", "input");
-  else text = readMessages(body.input, { protocol: "openai-responses", contexts, field: "input" });
-  if (typeof text !== "string" || text.trim() === "") {
-    throw invalid(PLAIN_TEXT_REQUIRED, "unsupported_input", "input");
-  }
-  return { text, contexts, instructions };
-}
-
-function collectAnthropic(body) {
-  const contexts = [];
-  if (body.system != null && body.system !== "") {
-    contexts.push(textContent(body.system, ["text"], { field: "system" }));
-  }
-  const text = readMessages(body.messages, { protocol: "anthropic", contexts });
-  return { text, contexts, instructions: null };
-}
-
 /**
- * Adapt one request body into the translation kernel's canonical view.
+ * Adapt one chat request body into the translation kernel's canonical view.
  *
  * Returns `{ protocol, model, stream, includeUsage, target, text, contextMode,
- * scene }` plus the additive `contexts` / `instructions` fields the language
- * resolver needs. `target` is the *raw* value: parsing it is lang.mjs' job.
+ * scene }` plus the additive `contexts` field the language resolver reads.
+ * `target` is the *raw* value: parsing it is lang.mjs' job.
  */
 export function adaptRequest(protocol, body, { headers, options } = {}) {
-  if (typeof protocol !== "string" || !Object.values(PROTOCOLS).includes(protocol)) {
+  if (protocol !== PROTOCOL) {
     throw invalid("Unsupported protocol.", "invalid_request", "protocol");
   }
   const value = requireBody(body);
-  checkCapabilities(value, protocol);
+  checkCapabilities(value);
 
-  const collected =
-    protocol === "openai-chat"
-      ? collectChat(value)
-      : protocol === "openai-responses"
-        ? collectResponses(value)
-        : collectAnthropic(value);
+  const contexts = [];
+  const text = readMessages(value.messages, { contexts });
 
   let target = value.target_lang;
   if (target == null || target === "") target = headerValue(headers, "x-doubao-target-lang");
@@ -303,13 +253,13 @@ export function adaptRequest(protocol, body, { headers, options } = {}) {
     stream: value.stream === true,
     includeUsage: value.stream_options?.include_usage === true,
     target: rawTarget,
-    text: collected.text,
+    text,
     contextMode,
     scene,
     // Additive, not part of the frozen eight-key shape: the language resolver
-    // reads system/developer/instructions context from here.
-    contexts: collected.contexts,
-    instructions: collected.instructions,
+    // reads system/developer context from here.
+    contexts,
+    instructions: null,
   };
 }
 
@@ -327,175 +277,66 @@ function stringOf(value) {
   return typeof value === "string" ? value : value == null ? "" : String(value);
 }
 
-// Usage keys are protocol-specific, so an override coming from the kernel (which
-// speaks OpenAI chat names) is translated rather than blindly merged: an
-// Anthropic body must never carry `prompt_tokens`.
-const USAGE_ALIASES = {
-  anthropic: { prompt_tokens: "input_tokens", completion_tokens: "output_tokens", total_tokens: null },
-  "openai-responses": { prompt_tokens: "input_tokens", completion_tokens: "output_tokens" },
-  "openai-chat": { input_tokens: "prompt_tokens", output_tokens: "completion_tokens" },
-};
-
-function usageOf(protocol, usage) {
-  const base =
-    protocol === "anthropic"
-      ? { input_tokens: 0, output_tokens: 0 }
-      : protocol === "openai-responses"
-        ? { input_tokens: 0, output_tokens: 0, total_tokens: 0 }
-        : { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+function usageOf(usage) {
+  const base = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
   if (!usage || typeof usage !== "object" || Array.isArray(usage)) return base;
-  const aliases = USAGE_ALIASES[protocol] ?? {};
   const merged = { ...base };
   for (const [key, entry] of Object.entries(usage)) {
     if (entry === undefined || entry === null) continue;
-    if (Object.hasOwn(merged, key)) {
-      merged[key] = entry;
-      continue;
-    }
-    const alias = aliases[key];
-    if (alias && Object.hasOwn(merged, alias)) merged[alias] = entry;
+    if (Object.hasOwn(merged, key)) merged[key] = entry;
   }
   return merged;
 }
 
 /**
- * The complete (non-streaming) JSON body for one protocol.
+ * The complete (non-streaming) JSON body: an OpenAI chat completion.
  * `{ id, model, content, usage }` — `id` and `usage` are optional.
  */
 export function renderResponse(protocol, { id, model, content, usage, created } = {}) {
-  if (typeof protocol !== "string" || !Object.values(PROTOCOLS).includes(protocol)) {
+  if (protocol !== PROTOCOL) {
     throw invalid("Unsupported protocol.", "invalid_request", "protocol");
   }
-  const text = stringOf(content);
-  const name = model == null ? null : stringOf(model);
   const created_at = Number.isFinite(created) ? Math.floor(created) : Math.floor(Date.now() / 1000);
-
-  if (protocol === "openai-chat") {
-    return {
-      id: id ?? newId("chatcmpl"),
-      object: "chat.completion",
-      created: created_at,
-      model: name,
-      choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }],
-      usage: usageOf(protocol, usage),
-    };
-  }
-
-  if (protocol === "anthropic") {
-    return {
-      id: id ?? newId("msg"),
-      type: "message",
-      role: "assistant",
-      model: name,
-      content: [{ type: "text", text }],
-      stop_reason: "end_turn",
-      stop_sequence: null,
-      usage: usageOf(protocol, usage),
-    };
-  }
-
-  const responseId = id ?? newId("resp");
   return {
-    id: responseId,
-    object: "response",
-    created_at,
-    status: "completed",
-    model: name,
-    output: [
-      {
-        type: "message",
-        id: newId("msg"),
-        role: "assistant",
-        status: "completed",
-        content: [{ type: "output_text", text, annotations: [] }],
-      },
-    ],
-    output_text: text,
-    usage: usageOf(protocol, usage),
+    id: id ?? newId("chatcmpl"),
+    object: "chat.completion",
+    created: created_at,
+    model: model == null ? null : stringOf(model),
+    choices: [{ index: 0, message: { role: "assistant", content: stringOf(content) }, finish_reason: "stop" }],
+    usage: usageOf(usage),
   };
 }
 
 /**
- * The complete SSE body for one protocol (a string, not a ReadableStream).
- * The caller wraps it in `new Response(...)` with `text/event-stream`.
+ * The complete SSE body (a string, not a ReadableStream). The caller wraps it
+ * in `new Response(...)` with `text/event-stream`.
  */
 export function renderStream(protocol, { id, model, content, includeUsage, usage, created } = {}) {
-  if (typeof protocol !== "string" || !Object.values(PROTOCOLS).includes(protocol)) {
+  if (protocol !== PROTOCOL) {
     throw invalid("Unsupported protocol.", "invalid_request", "protocol");
   }
-  const text = stringOf(content);
-  const complete = renderResponse(protocol, { id, model, content: text, usage, created });
+  const complete = renderResponse(protocol, { id, model, content, usage, created });
   const frames = [];
-  const emit = (value, event) => {
-    frames.push(`${event ? `event: ${event}\n` : ""}data: ${JSON.stringify(value)}\n\n`);
-  };
-
-  if (protocol === "openai-chat") {
-    const chunk = (delta, finish) => ({
+  const emit = (value) => frames.push(`data: ${JSON.stringify(value)}\n\n`);
+  const chunk = (delta, finish) => ({
+    id: complete.id,
+    object: "chat.completion.chunk",
+    created: complete.created,
+    model: complete.model,
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  });
+  emit(chunk({ role: "assistant", content: complete.choices[0].message.content }, null));
+  emit(chunk({}, "stop"));
+  if (includeUsage === true) {
+    emit({
       id: complete.id,
       object: "chat.completion.chunk",
       created: complete.created,
       model: complete.model,
-      choices: [{ index: 0, delta, finish_reason: finish }],
+      choices: [],
+      usage: complete.usage,
     });
-    emit(chunk({ role: "assistant", content: text }, null));
-    emit(chunk({}, "stop"));
-    if (includeUsage === true) {
-      emit({
-        id: complete.id,
-        object: "chat.completion.chunk",
-        created: complete.created,
-        model: complete.model,
-        choices: [],
-        usage: complete.usage,
-      });
-    }
-    frames.push("data: [DONE]\n\n");
-    return frames.join("");
   }
-
-  if (protocol === "anthropic") {
-    emit({ type: "message_start", message: { ...complete, content: [], stop_reason: null } }, "message_start");
-    emit(
-      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-      "content_block_start",
-    );
-    emit(
-      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
-      "content_block_delta",
-    );
-    emit({ type: "content_block_stop", index: 0 }, "content_block_stop");
-    emit(
-      {
-        type: "message_delta",
-        delta: { stop_reason: "end_turn", stop_sequence: null },
-        usage: { output_tokens: complete.usage.output_tokens ?? 0 },
-      },
-      "message_delta",
-    );
-    emit({ type: "message_stop" }, "message_stop");
-    return frames.join("");
-  }
-
-  // OpenAI Responses: a small but complete lifecycle, so SDKs that track the
-  // response object see every transition.
-  let sequence = 0;
-  const event = (type, fields) => emit({ type, ...fields, sequence_number: sequence++ }, type);
-  const item = complete.output[0];
-  const part = item.content[0];
-  const indexes = { item_id: item.id, output_index: 0, content_index: 0 };
-  const inProgress = { ...complete, status: "in_progress", output: [], usage: null };
-  event("response.created", { response: inProgress });
-  event("response.in_progress", { response: inProgress });
-  event("response.output_item.added", {
-    output_index: 0,
-    item: { ...item, status: "in_progress", content: [] },
-  });
-  event("response.content_part.added", { ...indexes, part: { type: "output_text", text: "", annotations: [] } });
-  event("response.output_text.delta", { ...indexes, delta: text, logprobs: [] });
-  event("response.output_text.done", { ...indexes, text, logprobs: [] });
-  event("response.content_part.done", { ...indexes, part });
-  event("response.output_item.done", { output_index: 0, item });
-  event("response.completed", { response: complete });
+  frames.push("data: [DONE]\n\n");
   return frames.join("");
 }

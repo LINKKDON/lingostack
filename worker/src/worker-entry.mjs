@@ -25,6 +25,7 @@ import {
   planBatches,
 } from "../../src/units.mjs";
 import { ServiceError, errorPayload } from "../../src/errors.mjs";
+import { LIMITS } from "../../src/limits.mjs";
 import { MODEL_ID as HY_MODEL, resolveHyTarget, translateHyText } from "../../src/hy/plugin.mjs";
 import { createHyAuth } from "../../src/hy/upstream.mjs";
 import { hyLanguageList } from "../../src/hy/langs.mjs";
@@ -49,19 +50,19 @@ const SSE_HEADERS = { "content-type": "text/event-stream; charset=utf-8", "cache
 // i.e. ~120,000 bytes for the same text. 256 KiB clears that with room for the
 // JSON envelope, so the character limit — not the byte limit — is what refuses
 // over-long input.
-const MAX_BODY_BYTES = 256 * 1024;
-const MAX_TOTAL_CHARS = 20_000;
-const MAX_UNIT_CHARS = 10_000;
-const MAX_UNITS = 200;
-const MAX_MERGED_CHARS = 800;
-const MAX_BATCHES = 4;
-const MAX_BATCH_ITEMS = 50;
-const MAX_BATCH_CHARS = 10_000;
-const MAX_HY_TOTAL_CHARS = 40_000;
-const MAX_RESPONSE_BYTES = 256 * 1024;
-const OVERALL_TIMEOUT_MS = 90_000;
-const REQUEST_TIMEOUT_MS = 45_000;
-const DEFAULT_CONCURRENCY = 4;
+const MAX_BODY_BYTES = LIMITS.workerBodyBytes;
+const MAX_TOTAL_CHARS = LIMITS.totalChars;
+const MAX_UNIT_CHARS = LIMITS.unitChars;
+const MAX_UNITS = LIMITS.units;
+const MAX_MERGED_CHARS = LIMITS.mergedChars;
+const MAX_BATCHES = LIMITS.batches;
+const MAX_BATCH_ITEMS = LIMITS.batchSize;
+const MAX_BATCH_CHARS = LIMITS.batchChars;
+const MAX_HY_TOTAL_CHARS = LIMITS.hyTotalChars;
+const MAX_RESPONSE_BYTES = LIMITS.workerResponseBytes;
+const OVERALL_TIMEOUT_MS = LIMITS.workerOverallTimeoutMs;
+const REQUEST_TIMEOUT_MS = LIMITS.workerRequestTimeoutMs;
+const DEFAULT_CONCURRENCY = LIMITS.defaultConcurrency;
 
 /**
  * Canonical model id for a request. Mirrors the plugin's `resolveEngine`: the
@@ -178,8 +179,8 @@ function resolveConcurrency(env) {
   const raw = env.DOUBAO_MAX_CONCURRENCY;
   if (raw == null || raw === "") return DEFAULT_CONCURRENCY;
   const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1 || value > 4) {
-    fail("DOUBAO_MAX_CONCURRENCY must be an integer from 1 to 4.", "configuration_error", 503);
+  if (!Number.isInteger(value) || value < 1 || value > LIMITS.maxConcurrency) {
+    fail(`DOUBAO_MAX_CONCURRENCY must be an integer from 1 to ${LIMITS.maxConcurrency}.`, "configuration_error", 503);
   }
   return value;
 }
@@ -356,7 +357,7 @@ async function handleHyRequest(body, request, env, requestId) {
     target,
     auth: hyAuth(),
     options: {
-      maxConcurrency: 4,
+      maxConcurrency: LIMITS.defaultConcurrency,
       requestTimeoutMs: REQUEST_TIMEOUT_MS,
       totalTimeoutMs: OVERALL_TIMEOUT_MS,
       targetLang: fallback,

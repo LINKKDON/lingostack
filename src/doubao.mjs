@@ -20,7 +20,7 @@ import {
   abortError,
 } from "./errors.mjs";
 
-export const BASE_ORIGIN = "https://www.doubao.com";
+const BASE_ORIGIN = "https://www.doubao.com";
 
 // The Doubao browser extension (id dbjibobgilijgolhjdcbdebjhejelffo, v1.38.0)
 // is what actually calls this endpoint, and it always appends this fixed
@@ -47,7 +47,7 @@ function randomWebTabId() {
   });
 }
 
-export const EXTENSION_VERSION = "1.38.0";
+const EXTENSION_VERSION = "1.38.0";
 
 /**
  * The extension's *fixed* parameter block, in the order the extension emits it.
@@ -122,7 +122,7 @@ export const buildUpstreamUrl = () =>
 // obvious giveaway that this is not the web client, so every upstream call
 // carries a real Chrome UA plus the same origin/referer/fetch-metadata the page
 // sends. `agw-js-conv: str` asks the gateway for a string (not binary) body.
-export const USER_AGENT =
+const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36";
 
 export const BROWSER_HEADERS = Object.freeze({

@@ -12,7 +12,7 @@
 | 优势来源 | 要保留的能力 |
 | --- | --- |
 | Worker | 180 语言归一化 + 目标语言永不失败（兜底默认值）、`%%` 分隔符由服务端保管、`default`/`subtitle`/`subtitle-context` 三上下文模式（`subtitle-context` 会把被切碎的句子重新缝合后整句翻译）、错误码语义（429 `upstream_rate_limit` + Retry-After、499、504）、5xx 重试 1 次 |
-| magpie 插件 | 免部署（宿主内跑）、三协议（openai-chat / openai-responses / anthropic）、三引擎（doubao-ai-translation / volcengine-translate / microsoft-translator）、宿主提供 `/v1/models`、插件选项 UI、Cookie 登录 + 过期提示 |
+| magpie 插件 | 免部署（宿主内跑）、单协议（openai-chat）、三引擎（doubao-ai-translation / volcengine-translate / microsoft-translator）、宿主提供 `/v1/models`、插件选项 UI、Cookie 登录 + 过期提示 |
 
 ## 1. 运行环境与硬约束
 
@@ -116,17 +116,39 @@ export function parseUpstreamStream(text: string, expected: number): string[]   
 ### `src/protocols.mjs`（agent: protocols）
 
 ```js
-export const PROTOCOLS = { "/v1/chat/completions": "openai-chat", "/v1/responses": "openai-responses", "/v1/messages": "anthropic" }
+export const CHAT_PATH = "/v1/chat/completions"
+export const PROTOCOLS = { "/v1/chat/completions": "openai-chat" }
 export function protocolOf(pathname: string): string | null       // 不认识的路径返回 null（调用方 400）
 export function adaptRequest(protocol: string, body: object, { headers, options }): Request
 // Request = { protocol, model, stream, includeUsage, target, text, contexts, contextMode, scene }
 //   contexts: string[] —— system/developer/instructions 的纯文本，供 lang.resolveTargetLanguage 抽语言用
 export function renderResponse(protocol: string, { id, model, content, usage, created } = {}): object
 export function renderStream(protocol: string, { id, model, content, includeUsage, usage, created } = {}): string   // 完整 SSE 文本
-export function checkCapabilities(body: object, protocol: string): void   // 不支持的能力抛 unsupported_feature
+export function checkCapabilities(body: object): void   // 不支持的能力抛 unsupported_feature
 ```
 
-三协议都要能拿到：最后一条 user 文本、system/developer/instructions 上下文、`target_lang`、`stream`、`stream_options.include_usage`。
+只实现 OpenAI Chat Completions：能拿到最后一条 user 文本、system/developer 上下文、`target_lang`、`stream`、`stream_options.include_usage`。`/v1/responses`、`/v1/messages` 一律 400，不再适配。
+
+### `src/limits.mjs`（数值事实源）
+
+```js
+export const LIMITS = { pluginBodyBytes, workerBodyBytes, totalChars, unitChars, units, mergedChars, batchSize, batchChars, batches, hyUnitChars, hyTotalChars, hyMaxConcurrency, defaultConcurrency, maxConcurrency, workerResponseBytes, workerOverallTimeoutMs, workerRequestTimeoutMs }
+export const DOUBAO_MODELS = [{ id, name, engine } × 3]
+```
+
+插件、Worker、README、本文档的每一个数值都从这里取；`test/docs.test.mjs` 比对表格与常量，改动只改这一处。
+
+### `src/plugin-kit.mjs`（两供应商共用骨架）
+
+```js
+export function pickInt(value, fallback, { min, max }): number
+export function pickString(value, fallback): string
+export function timeoutSignal(ms): AbortSignal | undefined
+export function combineSignals(...signals): AbortSignal | undefined
+export function makeFailure({ expiredCodes, fallbackMessage }): (error) => Response
+export function createClientCache(limit): { get(key, create), set(key, value), size }
+export async function readAdaptedRequest(request, { baseURL, maxBodyBytes, options }): { protocol, adapted }
+```
 
 ### `src/index.mjs`（lead）
 
