@@ -89,10 +89,9 @@ export function toHyLang(tag) {
   const lower = raw.toLowerCase();
   const canonical = HY_LANG_CANON.get(lower);
   if (canonical) return canonical;
-  const alias = ALIASES[lower];
-  if (alias) return alias;
+  if (Object.hasOwn(ALIASES, lower)) return ALIASES[lower];
   const base = lower.split("-")[0];
-  if (ALIASES[base]) return ALIASES[base];
+  if (Object.hasOwn(ALIASES, base)) return ALIASES[base];
   return HY_LANG_CANON.get(base) ?? null;
 }
 

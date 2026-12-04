@@ -170,38 +170,49 @@ async function translate(adapted, { instruction, cookie, options, requestSignal,
   withinLimits(adapted.text, texts);
 
   const batches = planBatches(texts);
-  const totalSignal = combineSignals(timeoutSignal(options.totalTimeoutMs), requestSignal);
+  const task = new AbortController();
+  const totalSignal = combineSignals(timeoutSignal(options.totalTimeoutMs), requestSignal, task.signal);
   // Batches run concurrently up to `maxConcurrency`; results keep the batch
   // order so `rebuild` still aligns one result per unit. A single batch still
   // runs alone, so short inputs behave exactly as before.
   const results = new Array(batches.length);
   let next = 0;
+  let failed = false;
+  let firstError;
   const workers = Math.max(1, Math.min(options.maxConcurrency, batches.length));
   await Promise.all(
     Array.from({ length: workers }, async () => {
-      while (next < batches.length) {
-        const index = next;
-        next += 1;
-        const batch = batches[index];
-        const batchSignal = combineSignals(
-          timeoutSignal(options.requestTimeoutMs),
-          totalSignal,
-          requestSignal,
-        );
-        results[index] = await translateBatch({
-          texts: batch,
-          target,
-          engine,
-          scene: adapted.scene,
-          cookie,
-          fetchImpl,
-          signal: batchSignal,
-          requestSignal,
-          retries: options.maxRetries,
-        });
+      try {
+        while (!failed && next < batches.length) {
+          totalSignal?.throwIfAborted();
+          const index = next++;
+          const batchSignal = combineSignals(
+            timeoutSignal(options.requestTimeoutMs),
+            totalSignal,
+          );
+          results[index] = await translateBatch({
+            texts: batches[index],
+            target,
+            engine,
+            scene: adapted.scene,
+            cookie,
+            fetchImpl,
+            signal: batchSignal,
+            requestSignal,
+            retries: options.maxRetries,
+          });
+        }
+      } catch (error) {
+        // Preserve the first failure; sibling cancellation is only cleanup.
+        if (!failed) {
+          failed = true;
+          firstError = error;
+          task.abort(error);
+        }
       }
     }),
   );
+  if (failed) throw firstError;
   const flat = results.flat();
   if (flat.length !== texts.length) {
     throw upstreamError(

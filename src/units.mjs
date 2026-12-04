@@ -308,8 +308,9 @@ export function collectCues(nodes) {
 }
 
 /**
- * Pick a cut offset near `target` that falls on whitespace, so words are not
- * split in two. Falls back to the exact offset for scripts without spaces.
+ * Pick a code-point offset near `target` in a character array, preferring
+ * whitespace so words are not split. All offsets stay between Unicode code
+ * points, including the fallback for scripts without spaces.
  */
 function snapCut(text, target, floor) {
   const window = Math.max(2, Math.round(text.length * 0.15));
@@ -366,7 +367,10 @@ export function splitMerged(translation, parts) {
     return lines.map((line) => line.trim());
   }
 
-  const weights = parts.map((part) => Math.max(1, (part.text ?? "").trim().length));
+  // Work in Unicode code points, not UTF-16 code units: every proportional
+  // cut and its reservation/clamping must preserve surrogate pairs.
+  const characters = Array.from(value);
+  const weights = parts.map((part) => Math.max(1, Array.from((part.text ?? "").trim()).length));
   const total = weights.reduce((sum, weight) => sum + weight, 0);
   const pieces = [];
   let floor = 0;
@@ -375,17 +379,17 @@ export function splitMerged(translation, parts) {
     acc += weights[index];
     let cut;
     if (index === count - 1) {
-      cut = value.length;
+      cut = characters.length;
     } else {
-      // Keep every cut strictly ahead of the previous one. snapCut can return
-      // `floor` itself for very short translations, which used to emit empty
-      // cues; give this cue at least one character and reserve the rest.
+      // Give this cue one code point when available, then reserve the rest.
+      // When there are fewer code points than cues, trailing cues stay empty.
       const remaining = count - index - 1;
-      const maxCut = Math.max(floor + 1, value.length - remaining);
-      cut = snapCut(value, Math.round((acc / total) * value.length), floor);
-      cut = Math.min(Math.max(cut, floor + 1), maxCut);
+      const minCut = Math.min(floor + 1, characters.length);
+      const maxCut = Math.max(minCut, characters.length - remaining);
+      cut = snapCut(characters, Math.round((acc / total) * characters.length), floor);
+      cut = Math.min(Math.max(cut, minCut), maxCut);
     }
-    pieces.push(value.slice(floor, cut).trim());
+    pieces.push(characters.slice(floor, cut).join("").trim());
     floor = cut;
   }
   return pieces;

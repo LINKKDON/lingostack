@@ -346,7 +346,6 @@ test("fetchAccountInfo reports an expired session as upstream_auth_error", async
     expired,
     JSON.stringify({ data: { user_id: 0, screen_name: "x" } }),
     JSON.stringify({ data: { user_id: 5, is_visitor_account: true } }),
-    "<html>nope</html>",
   ]) {
     const fetchImpl = fetchSequence([okResponse(body)]);
     const error = await rejectsWith(
@@ -358,12 +357,12 @@ test("fetchAccountInfo reports an expired session as upstream_auth_error", async
   }
 });
 
-test("fetchAccountInfo treats a non-2xx status as an auth failure", async () => {
-  const fetchImpl = fetchSequence([statusResponse(500, { body: "boom" })]);
+test("fetchAccountInfo treats a temporary non-2xx status as an upstream failure", async () => {
+  const fetchImpl = fetchSequence([statusResponse(503, { body: "boom" })]);
   await rejectsWith(
     fetchAccountInfo({ cookie: COOKIE, fetchImpl }),
-    "upstream_auth_error",
-    401,
+    "upstream_http_error",
+    502,
   );
 });
 

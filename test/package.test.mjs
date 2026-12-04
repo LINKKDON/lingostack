@@ -28,6 +28,8 @@ test("the manifest keeps what a github: install needs", () => {
   assert.equal(pkg.license, "MIT");
   assert.ok(pkg.engines.node);
   assert.ok(pkg.magpie.name && pkg.magpie.summary.zh && pkg.magpie.summary.en);
+  assert.match(pkg.magpie.summary.zh, /OpenAI Chat Completions/u);
+  assert.doesNotMatch(pkg.magpie.summary.zh, /三种协议/u);
 });
 
 test("plugin and Worker report the same version", () => {

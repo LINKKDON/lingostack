@@ -20,7 +20,7 @@ import {
 } from "../plugin-kit.mjs";
 import { renderResponse, renderStream } from "../protocols.mjs";
 import { collectTexts, planBatches, rebuild, splitUnits } from "../units.mjs";
-import { languageFromContexts, languageFromInstruction, stripInstruction } from "../lang.mjs";
+import { LANGUAGE_PATTERN, normalizeLanguage, stripInstruction } from "../lang.mjs";
 import { HY_MAX_CHARS, createHyAuth, translateSegment } from "./upstream.mjs";
 import { hyLanguageList, toHyLang } from "./langs.mjs";
 
@@ -114,52 +114,36 @@ function models() {
   };
 }
 
-/** Cantonese and Traditional Chinese are Hy-native, and the shared resolver
- * folds both into `zh`; read them before it runs. */
+/** Resolve a language value, preserving Hy's Cantonese before shared folding. */
 function hyLanguageHint(value) {
-  const text = String(value ?? "");
-  if (!text) return null;
-  if (/cantonese|粤语|粵語/i.test(text)) return "yue";
-  if (/traditional chinese|繁体|繁體/i.test(text)) return "zh-TR";
-  if (/\byue\b/i.test(text)) return "yue";
-  if (/\bzh[-_ ]?tr\b/i.test(text)) return "zh-TR";
-  return null;
+  if (typeof value !== "string") return null;
+  const text = value.trim().replace(/[\s:：,，.。;；!！?？]+$/, "");
+  if (/^(?:cantonese|粤语|粵語)$/i.test(text)) return "yue";
+  return toHyLang(text.replace(/_/g, "-")) ?? toHyLang(normalizeLanguage(text));
 }
 
-function contextText(contexts) {
-  if (!Array.isArray(contexts)) return "";
-  return contexts
-    .map((item) => (typeof item === "string" ? item : item?.text ?? ""))
-    .join("\n");
+function languageFromHyInstruction(value) {
+  if (typeof value !== "string") return null;
+  // Only the target capture is a language value. Scanning the entire sentence
+  // would mistake "from Cantonese into English" for a Cantonese target.
+  const guess = value.match(LANGUAGE_PATTERN)?.[1];
+  return guess === undefined ? null : hyLanguageHint(guess);
 }
 
 function resolveHyTarget({ explicit, instruction, contexts, fallback }) {
-  // An explicit Hy code wins: `yue` and `zh-TR` are valid here but not in the
-  // Doubao tag space, so they must not go through `normalizeLanguage` first.
   const asked = String(explicit ?? "").trim();
-  if (asked) {
-    const direct = toHyLang(asked) ?? hyLanguageHint(asked);
-    // An unknown explicit language must not silently become `zh`; the caller
-    // turns `null` into a 400 that lists Hy's 38 codes.
-    return direct;
-  }
-  // Priority: explicit > instruction > contexts > fallback. Each layer tries
-  // the Hy-native hint first, then the shared extractor — a system message
-  // saying "Cantonese" must not beat a user instruction saying "English".
-  const hintedInstruction = hyLanguageHint(instruction);
-  if (hintedInstruction) return hintedInstruction;
-  // Ask the shared extractors, not `resolveTargetLanguage`: that one falls back
-  // to `zh` when it finds nothing, which would override the user's own default.
-  const fromInstruction = toHyLang(languageFromInstruction(instruction));
+  // Unknown explicit values return null so the caller reports the 38 codes.
+  if (asked) return hyLanguageHint(asked);
+  const fromInstruction = languageFromHyInstruction(instruction);
   if (fromInstruction) return fromInstruction;
-  const hintedContexts = hyLanguageHint(contextText(contexts));
-  if (hintedContexts) return hintedContexts;
-  const { language, conflicting } = languageFromContexts(contexts ?? []);
-  if (!conflicting) {
-    const fromContexts = toHyLang(language);
-    if (fromContexts) return fromContexts;
+  const found = new Set();
+  for (const entry of Array.isArray(contexts) ? contexts : []) {
+    const text = typeof entry === "string" ? entry : entry?.text;
+    const language = languageFromHyInstruction(text);
+    if (language) found.add(language);
   }
-  return toHyLang(fallback);
+  if (found.size > 1) throw invalid("Conflicting target languages.", "invalid_request");
+  return found.values().next().value ?? hyLanguageHint(fallback);
 }
 
 /** Keep a unit's own leading/trailing whitespace: upstream trims its input. */
@@ -190,6 +174,10 @@ function credentialOf(auth) {
 }
 
 async function translateText({ text, target, auth, options, requestSignal }) {
+  requestSignal?.throwIfAborted();
+  if (text.length > LIMITS.hyTotalChars) {
+    throw tooLarge(`Text exceeds ${LIMITS.hyTotalChars} characters.`);
+  }
   const segments = splitUnits(text);
   const texts = collectTexts(segments);
   if (texts.length === 0) {
@@ -206,42 +194,51 @@ async function translateText({ text, target, auth, options, requestSignal }) {
   // upstream takes one segment per request, so a batch-wide loop would cap
   // throughput at four requests no matter what `maxConcurrency` says.
   void planBatches(texts, { chars: HY_MAX_CHARS, maxBatches: MAX_BATCHES });
-  const totalSignal = combineSignals(timeoutSignal(options.totalTimeoutMs), requestSignal);
+  const stop = new AbortController();
+  const totalSignal = combineSignals(timeoutSignal(options.totalTimeoutMs), requestSignal, stop.signal);
   const results = new Array(texts.length);
+  const encoder = new TextEncoder();
+  let outputBytes = 0;
+  let firstError = null;
   let next = 0;
   const workers = Math.max(1, Math.min(options.maxConcurrency, texts.length));
   await Promise.all(
     Array.from({ length: workers }, async () => {
-      while (next < texts.length) {
-        const index = next;
-        next += 1;
-        const unit = texts[index];
-        const { lead, core, trail } = splitPadding(unit);
-        if (!core) {
-          results[index] = unit;
-          continue;
+      try {
+        while (!firstError && next < texts.length) {
+          totalSignal?.throwIfAborted();
+          const index = next++;
+          const unit = texts[index];
+          const { lead, core, trail } = splitPadding(unit);
+          const signal = combineSignals(timeoutSignal(options.requestTimeoutMs), totalSignal);
+          const translated = core
+            ? lead + (await translateSegment({ text: core, targetLang: target, auth, signal })).text + trail
+            : unit;
+          outputBytes += encoder.encode(translated).byteLength;
+          if (outputBytes > LIMITS.hyResponseBytes) {
+            throw upstreamError("Translation output is too large.", "upstream_stream_error", 502);
+          }
+          results[index] = translated;
         }
-        const signal = combineSignals(
-          timeoutSignal(options.requestTimeoutMs),
-          totalSignal,
-          requestSignal,
-        );
-        const result = await translateSegment({
-          text: core,
-          targetLang: target,
-          auth,
-          signal,
-        });
-        results[index] = lead + result.text + trail;
+      } catch (error) {
+        if (!firstError) {
+          firstError = error;
+          stop.abort(error);
+        }
       }
     }),
   );
+  if (firstError) throw firstError;
 
   const flat = results;
   if (flat.length !== texts.length) {
     throw upstreamError("Hy 返回的译文数量不完整。", "upstream_incomplete_result");
   }
-  return rebuild(segments, flat);
+  const content = rebuild(segments, flat);
+  if (encoder.encode(content).byteLength > LIMITS.hyResponseBytes) {
+    throw upstreamError("Translation output is too large.", "upstream_stream_error", 502);
+  }
+  return content;
 }
 
 export { resolveHyTarget, requireModel, MODEL_ID };

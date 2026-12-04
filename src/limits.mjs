@@ -1,10 +1,8 @@
-// Single source of truth for every numeric limit and the model catalogue.
+// Shared resource limits and the advertised Doubao model catalogue.
 //
-// These numbers used to be copied into each shape (plugin, Worker, README,
-// CONTRACT.md) and had already drifted three times: the language count, the
-// request-body ceiling, and the Worker version string. Everything that can be
-// compared against documentation lives here; `test/docs.test.mjs` reads the
-// tables in README.md / worker/README.md and fails when they disagree.
+// The plugin, Worker and documentation reuse these common values; provider-
+// specific defaults and upstream engine aliases also live in their own modules.
+// `test/docs.test.mjs` checks the documented tables against the shared limits.
 //
 // Zero imports, zero side effects: safe to pull into the Worker bundle.
 
@@ -32,6 +30,11 @@ export const LIMITS = Object.freeze({
   // Hy: the endpoint takes one segment per call.
   hyUnitChars: 10_000,
   hyTotalChars: 40_000,
+  // Keep anonymous login and each upstream response bounded even when the
+  // caller leaves a stream open or the upstream sends an unexpectedly large body.
+  hyLoginTimeoutMs: 10_000,
+  upstreamResponseBytes: 512 * 1024,
+  hyResponseBytes: 256 * 1024,
   hyMaxConcurrency: 16,
 
   // Concurrency.

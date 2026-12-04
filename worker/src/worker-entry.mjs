@@ -24,7 +24,8 @@ import {
   rebuildCues,
   planBatches,
 } from "../../src/units.mjs";
-import { ServiceError, errorPayload } from "../../src/errors.mjs";
+import { ServiceError, abortError, errorPayload } from "../../src/errors.mjs";
+import { readBoundedText } from "../../src/plugin-kit.mjs";
 import { LIMITS } from "../../src/limits.mjs";
 import { MODEL_ID as HY_MODEL, resolveHyTarget, translateHyText } from "../../src/hy/plugin.mjs";
 import { createHyAuth } from "../../src/hy/upstream.mjs";
@@ -118,31 +119,11 @@ function parseJsonObject(text) {
 
 /** Read a request body as text, refusing anything over `limit` bytes. */
 async function readBody(request, limit) {
-  const reader = request.body?.getReader();
-  if (!reader) return "";
-  const chunks = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > limit) {
-      try {
-        await reader.cancel();
-      } catch {
-        /* the body is already gone */
-      }
-      fail("Body is too large.", "request_too_large", 413);
-    }
-    chunks.push(value);
-  }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(merged);
+  return readBoundedText(request, {
+    limit,
+    signal: request.signal,
+    overflow: () => new ServiceError("request_too_large", 413, "Body is too large."),
+  });
 }
 
 /** `x-doubao-context-mode`, defaulting to `default`. */
@@ -365,6 +346,9 @@ async function handleHyRequest(body, request, env, requestId) {
     requestSignal: request.signal,
   });
 
+  if (ENCODER.encode(content).byteLength > MAX_RESPONSE_BYTES) {
+    fail("Translation output is too large.", "upstream_stream_error", 502);
+  }
   if (body.stream === true) {
     return streamCompletion(requestId, content, body.stream_options?.include_usage === true, echoModel(body.model));
   }
@@ -411,7 +395,9 @@ async function handleRequest(request, env, requestId) {
     });
   }
 
+  request.signal.throwIfAborted();
   const body = parseJsonObject(await readBody(request, MAX_BODY_BYTES));
+  request.signal.throwIfAborted();
   if (body.stream !== undefined && typeof body.stream !== "boolean") {
     fail("stream must be a boolean.", "invalid_request", 400);
   }
@@ -432,21 +418,30 @@ async function handleRequest(request, env, requestId) {
   const overallTimeout = AbortSignal.timeout(OVERALL_TIMEOUT_MS);
   const concurrency = resolveConcurrency(env);
   const results = [];
+  const stop = new AbortController();
   let outputBytes = 0;
+  let firstError = null;
   for (let offset = 0; offset < batches.length; offset += concurrency) {
+    request.signal.throwIfAborted();
     const group = await Promise.all(
-      batches.slice(offset, offset + concurrency).map((batch) =>
-        translateBatchCore({
-          texts: batch,
-          target,
-          engine: model.service,
-          scene,
-          cookie,
-          requestSignal: request.signal,
-          signal: AbortSignal.any([overallTimeout, request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
-        }),
-      ),
+      batches.slice(offset, offset + concurrency).map(async (batch) => {
+        try {
+          return await translateBatchCore({
+            texts: batch,
+            target,
+            engine: model.service,
+            scene,
+            cookie,
+            requestSignal: request.signal,
+            signal: AbortSignal.any([overallTimeout, request.signal, stop.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+          });
+        } catch (error) {
+          if (!firstError) { firstError = error; stop.abort(error); }
+          return [];
+        }
+      }),
     );
+    if (firstError) throw firstError;
     for (const batchResults of group) {
       for (const translation of batchResults) {
         outputBytes += ENCODER.encode(translation).byteLength;
@@ -457,6 +452,9 @@ async function handleRequest(request, env, requestId) {
   }
 
   const content = stitched ? rebuildCues(nodes, results) : rebuild(segments, results);
+  if (ENCODER.encode(content).byteLength > MAX_RESPONSE_BYTES) {
+    fail("Translation output is too large.", "upstream_stream_error", 502);
+  }
 
   if (body.stream === true) {
     return streamCompletion(requestId, content, body.stream_options?.include_usage === true, model.id);
@@ -478,7 +476,8 @@ const worker = {
     try {
       response = await handleRequest(request, env, requestId);
     } catch (error) {
-      const { status, headers, body } = errorPayload(error);
+      const mapped = abortError(error, { requestSignal: request.signal });
+      const { status, headers, body } = errorPayload(mapped ?? error);
       response = json(body, status);
       if (headers) {
         for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);

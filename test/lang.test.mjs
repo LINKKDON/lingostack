@@ -385,10 +385,10 @@ test("stripInstruction leaves ordinary text alone", () => {
     instruction: "",
     body: "\n\nHello",
   });
-  // A directive with no text after it still splits, with an empty body.
+  // Without a non-empty payload the directive itself remains source text.
   assert.deepEqual(stripInstruction("Translate to Japanese:"), {
-    instruction: "Translate to Japanese:",
-    body: "",
+    instruction: "",
+    body: "Translate to Japanese:",
   });
   assert.deepEqual(stripInstruction(undefined), { instruction: "", body: "" });
 });

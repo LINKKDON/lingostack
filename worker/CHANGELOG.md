@@ -2,6 +2,13 @@
 
 本文件记录本项目的主要变更。版本号与 `package.json` 保持一致；完整历史以根目录 [CHANGELOG.md](../CHANGELOG.md) 为准。
 
+## Unreleased
+
+- Hy 与豆包统一执行译文输出大小限制；Hy JSON/SSE 上游读取有界并完整清理流。
+- Hy 超时与客户端取消按 504 / 499 分类；共享匿名登录与请求取消隔离。
+- 同步文本指令识别、目标语言解析、Unicode 字幕回填与翻译池失败停止修复。
+- 全面重写中英文部署、配置、限制与故障说明；完整变更见根目录更新记录。
+
 ## v0.8.0
 
 - 与根包同步：移除 Responses / Anthropic 兼容层，只保留 `POST /v1/chat/completions`。

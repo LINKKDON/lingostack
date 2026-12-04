@@ -1352,6 +1352,40 @@ check(
   JSON.stringify({ status: result.status, body: result.json }),
 );
 
+// Generated-bundle runtime boundaries: source-only tests must not hide a stale build.
+const hyBody = (content) => JSON.stringify({ model: "hy-translation", messages: [{ role: "user", content }] });
+for (const [label, stub, expectedStatus, expectedCode] of [
+  ["300 KiB final output", async () => Response.json({ translated_text: "x".repeat(300 * 1024) }), 502, "upstream_stream_error"],
+  ["raw upstream overflow", async () => new Response("x".repeat(512 * 1024 + 1), { headers: { "content-type": "text/event-stream" } }), 502, "upstream_stream_error"],
+  ["upstream timeout", async () => { throw new DOMException("timeout", "TimeoutError"); }, 504, "upstream_timeout"],
+]) {
+  globalThis.fetch = stub;
+  result = await call("hello", { body: hyBody("hello"), env: noCookieEnv });
+  check(`Hy bundled ${label} maps to ${expectedStatus}`, result.status === expectedStatus && result.json?.error?.code === expectedCode,
+    JSON.stringify({ status: result.status, body: result.json }));
+}
+const hyCancel = new AbortController();
+hyCancel.abort();
+calls = 0;
+globalThis.fetch = async () => { calls += 1; throw new Error("unexpected fetch"); };
+const hyCancelled = await worker.fetch(new Request("https://worker.example/v1/chat/completions", {
+  method: "POST", signal: hyCancel.signal,
+  headers: { authorization: `Bearer ${env.API_KEY}`, "content-type": "application/json" },
+  body: hyBody("hello"),
+}), noCookieEnv);
+check("Hy bundled pre-cancel is 499 before upstream", hyCancelled.status === 499 && (await hyCancelled.json()).error?.code === "request_cancelled" && calls === 0);
+let hyTarget;
+globalThis.fetch = async (_url, init) => {
+  const body = JSON.parse(init.body);
+  hyTarget = body.target_language;
+  return Response.json({ translated_text: "ok" });
+};
+result = await call("Translate from Cantonese into English:\nhello", { body: hyBody("Translate from Cantonese into English:\nhello"), env: noCookieEnv });
+check("Hy bundled directed language uses the target capture", result.status === 200 && hyTarget === "en", JSON.stringify({ status: result.status, hyTarget }));
+globalThis.fetch = async () => upstream([{ index: 0, res: "x".repeat(256 * 1024) }]);
+result = await call("hello\n%%\n");
+check("Doubao bundled final output includes preserved separators", result.status === 502 && result.json?.error?.code === "upstream_stream_error", JSON.stringify({ status: result.status }));
+
 globalThis.fetch = originalFetch;
 await new Promise((resolve) => setTimeout(resolve, 20));
 check(

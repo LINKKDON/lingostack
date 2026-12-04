@@ -1,378 +1,131 @@
 <div align="center">
 
-# 豆包 + 腾讯 Hy 翻译 · Cloudflare Worker
+# magpie-translate · Cloudflare Worker
 
-把豆包网页版与腾讯混元 Hy 的翻译能力封装成 Cloudflare Worker，作为 OpenAI 兼容的纯文本翻译接口，供任何支持自定义 Provider 的翻译插件使用。
+**把豆包和腾讯 Hy 翻译服务接入 OpenAI Chat Completions。**
 
-OpenAI 兼容 · 纯文本 · 无状态 · MIT
-
-[English](README.en.md) · [简体中文](README.md)
-
-![Node](https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white)
-![Worker](https://img.shields.io/badge/worker.js-40.8%20KB-333333?style=flat-square)
-![Tests](https://img.shields.io/badge/tests-100%20passing-2EA44F?style=flat-square)
-![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
+[简体中文](README.md) · [English](README.en.md) · [项目中文说明](../README.md) · [Project English guide](../README.en.md)
 
 </div>
 
-```text
-翻译插件（沉浸式翻译 / 陪读蛙）──► Worker（worker/）──► 豆包网页版接口
-      OpenAI 兼容请求                鉴权 · 拆包 · 回填    └► 腾讯 Hy 匿名接口
-```
-
-> `worker/worker.js` 是**构建产物**，由 `worker/scripts/build.mjs` 从仓库根 `src/` 的共享内核打包生成。改逻辑请改 `src/`，然后 `npm run build`。
-
-## 目录
-
-[项目说明](#about) · [免责声明](#disclaimer) · [合规风险](#compliance) · [快速开始](#quickstart) · [配置](#config) · [客户端接入](#client) · [字幕模式](#modes) · [接口参考](#api) · [限制与超时](#limits) · [错误与重试](#errors) · [安全](#security) · [本地开发](#local) · [排错](#troubleshoot) · [许可](#license)
-
 ---
 
-<a id="about"></a>
+## 功能与接口
 
-## 项目说明
+`worker/` 是本仓库提供的 Cloudflare Worker 部署形态，共享根目录 `src/` 中的翻译内核。它只实现纯文本翻译的 OpenAI `POST /v1/chat/completions`；不实现 Responses 或 Anthropic Messages。
 
-Worker 接收 OpenAI Chat Completions 请求，把正文拆成翻译单元发往豆包网页版翻译接口，再按原顺序回填成 OpenAI 响应。全程无状态、单文件部署、零第三方运行时依赖。
-
-| 适合 | 不适合 |
-| --- | --- |
-| 沉浸式翻译、陪读蛙等 OpenAI 兼容插件 | 需要提示词控制、术语表或自定义风格 |
-| 网页整页翻译、字幕批量翻译、划词翻译 | 多轮对话、function calling、真正的逐字流式 |
-
-> **它不是通用 LLM 网关。** 上游只接收「正文 + 目标语言」，提示词、术语表、多轮对话、工具调用都不生效；`stream: true` 只是协议兼容的假流式。
-
-同一个仓库里还有 **magpie 插件形态**（仓库根目录即插件），装进 magpie 即用，无需部署与 API Key。**两者共用同一份源码**：插件直接用 `src/`，Worker 的 `worker/worker.js` 由 `src/` 打包生成，因此 `%%` 拆包、字幕缝合与错误语义完全一致。
-
-| | Worker（`worker/`） | magpie 插件（仓库根） |
+| 路径 | 用途 | 认证 |
 | --- | --- | --- |
-| 部署 | Cloudflare Workers | 装进 magpie，无部署 |
-| 访问范围 | 有公网地址，多设备可用 | 只在本机 |
-| 鉴权 | `API_KEY` | magpie 宿主 |
-| 协议 | OpenAI Chat | OpenAI Chat |
-| 目标语言 | 豆包 180 个语言标签 / Hy 38 个原生码 | 同左 |
-| 请求体上限 | 256 KiB（见下） | 2 MiB |
-| 源码 | `worker/worker.js`（构建产物） | `src/`（唯一真源） |
+| `GET /health` | 返回 Worker 进程健康状态 | 无需 Key |
+| `GET /v1/models` | 列出 3 个 Doubao 模型和 `hy-translation` | 需要 Key |
+| `POST /v1/chat/completions` | JSON 或兼容 SSE 翻译 | 需要 Key |
+| `OPTIONS` | CORS 预检 | 无需 Key |
 
-### 与插件形态的差异
+Doubao 模型为 `doubao-ai-translation`、`volcengine-translate`、`microsoft-translator`；默认 `doubao-ai-translation`，`doubao-ai` 是兼容别名。Hy 模型为 `hy-translation`，旧名 `hy` 仍接受。Hy 使用匿名设备身份，无用户账号；仅使用 Hy 时不需要配置豆包 Cookie。
 
-两边共用同一份内核，差异只在 Worker 特有的 HTTP 外壳上。以下是**有意保留**的不同，不是缺陷：
+语言映射离线覆盖 Read Frog 的 180 个标签（178 个去重代码）；Hy 目标语言表有 38 个代码。映射覆盖不代表各上游模型对全部语言的可用性或质量保证。
 
-| 行为 | Worker | 插件 |
-| --- | --- | --- |
-| 请求体上限 | 256 KiB：由 20,000 字符上限推出（非 ASCII 被 `\uXXXX` 转义时 6 字节/码元，最坏约 120 KB），因此拒绝超长输入的是字符检查而不是字节检查 | 2 MiB，宿主已经限制了请求体 |
-| HTML / YAML 包裹 | `400 unsupported_input`：上游只吃纯文本，包裹层会被当成正文 | 不额外校验，交给上游 |
-| 不支持的字段 | 只拒 `tools` / `functions` / `reasoning` | `checkCapabilities` 拒更长的一串（`previous_response_id`、`conversation`、`background`、结构化 `response_format`、`n > 1` 等） |
-| 重试 | 固定 1 次（5xx / 网络异常） | `maxRetries` 可配，默认 1 |
-| 并发 | `DOUBAO_MAX_CONCURRENCY` 1–4 | `maxConcurrency` 1–4（4 批上限决定） |
-| 模型 id | 大小写不敏感、支持 `doubao-ai` 别名与 `provider/model` 前缀 | 同上 |
+请求只翻译最后一条纯文本 `user` 消息。`system` / `developer` 消息可用于推断目标语言；支持 `target_lang` 或 `x-doubao-target-lang` 指定目标语言。输入分段、换行和 `%%` 分隔符由本地重组。`x-doubao-context-mode` 可选 `default`、`subtitle`、`subtitle-context`；后两种字幕分段和上下文拼接仅作用于 Doubao，Hy 路径不使用该头，也不做 subtitle-context 拼接。`stream: true` 返回兼容 SSE，但需等整段翻译结束后才发送；不提供逐字实时翻译。响应 usage 为 0。
 
-<a id="disclaimer"></a>
+Worker 只校验部分不支持字段；不等同于 magpie 插件较完整的 Chat Completions 字段校验。服务只处理文本，不提供工具、多模态、推理或结构化生成能力。
 
-## 免责声明
+## 部署
 
-- 第三方**非官方**项目，与豆包、字节跳动及其关联公司无隶属或授权关系。
-- 仅供个人学习、研究与自用，不得用于违反豆包服务条款或法律法规的用途。
-- 登录依赖你本人账号的 Cookie（`sessionid` 属敏感凭证），请勿公开、提交或分享；账号风险自负。
-- 按 MIT 协议「现状」提供，不对可用性、准确性或任何直接、间接损失担保。
-
-<a id="compliance"></a>
-
-## 合规风险
-
-- **账号授权 ≠ 接口授权**：能登录网页版，不代表获准批量调用翻译接口。
-- **个人使用不自动免责**：仅自己使用也应遵守平台条款与限制。
-- **不绕过平台限制**：本项目不做验证码绕过、风控规避或频率破解。
-- **处理文本需有权限**：不要提交他人隐私或受版权保护的敏感数据。
-- **商业或对外服务需单独评估**：用于商业或对外提供服务前请自行完成合规评估并取得授权。
-
-免责声明与 MIT 协议均不能替代平台授权。
-
----
-
-<a id="quickstart"></a>
-
-## 快速开始
-
-四步：部署 → 填两个变量 → 客户端填三个值 → curl 自测。
-
-### 1 · 部署
-
-| 方式 | 怎么做 |
-| --- | --- |
-| 本地 Wrangler（推荐） | `cd worker && npm ci && npm run build && npm run deploy`（需 Node 24） |
-| Cloudflare 面板 / Workers Builds | Root directory 填 `worker`，Build command 填 `npm run build` |
-| 控制台粘贴 | 把 `worker/worker.js` 整段贴进 Worker 编辑器保存 |
-
-> 仓库根是 magpie 插件包，Worker 是 `worker/` 子包；在 Cloudflare 侧配置时注意 **Root directory = `worker`**，否则找不到 `worker.js`。
-
-### 2 · 填变量（只跑 Hy 时只需 `API_KEY`）
-
-Worker → **设置 → 运行时变量和密钥**：
-
-| 名称 | 填什么 |
-| --- | --- |
-| `API_KEY` | 自己生成的随机串，≥ 16 字符且不含空白 |
-| `DOUBAO_SESSION_ID` | 豆包 `sessionid` 的值（也可填完整 Cookie Header 或 Cookie JSON） |
-
-> v0.4.0 起变量名由 `DOUBAO_COOKIE` 改为 `DOUBAO_SESSION_ID`。Worker 仍把旧名作为兜底读取，请把面板上的名字改过来，旧名后续会移除。
-
-<details>
-<summary>生成 API_KEY 与取 Cookie 的具体步骤</summary>
+需要 Node.js 24 或更新版本和 npm。从仓库根目录执行以下命令，进入 Worker 目录安装依赖、配置密钥并部署：
 
 ```sh
-openssl rand -hex 32                                   # macOS / Linux
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"   # Windows
+cd worker
+npm ci
+
+# 客户端 Bearer Key：至少 16 个字符，不含空白
+npx wrangler secret put API_KEY
+
+# 仅在提供 Doubao 翻译时配置本人 Cookie；仅 Hy 不需要
+npx wrangler secret put DOUBAO_SESSION_ID
+
+npm run build
+npm run deploy
 ```
 
-取 Cookie：登录 `https://www.doubao.com` → `F12` → **Network** → 刷新 → 任一请求的 **Request Headers** → `Cookie` → 只复制 `sessionid` 那一行**后面的值**（不带 `sessionid=`）。
-
-> `sessionid` 是 HttpOnly，`document.cookie` 读不到；它等同账号密码，别贴到任何公开地方。
-
-</details>
-
-### 3 · 客户端填三个值
-
-| 配置项 | 值 |
-| --- | --- |
-| Base URL | `https://<你的 Worker 域名>/v1` |
-| API Key | 与 Worker 的 `API_KEY` 相同 |
-| 模型 | `doubao-ai-translation`（豆包）或 `hy-translation`（腾讯 Hy，免登录） |
-
-模板用纯文本，如 `Translate to {{to}}:\n\n{{text}}`；流式开或关均可。
-
-### 4 · 自测
+本地开发可将变量填入 `.dev.vars`（勿提交该文件），或复制 `.dev.vars.example` 后按需取消注释配置；运行：
 
 ```sh
-curl -s "https://<你的 Worker 域名>/health"
-# {"status":"ok","runtime":"cloudflare-workers"}
-
-curl -s "https://<你的 Worker 域名>/v1/chat/completions" \
-  -H "Authorization: Bearer <API_KEY>" -H "Content-Type: application/json" \
-  -d '{"model":"doubao-ai-translation","messages":[{"role":"user","content":"Translate to Chinese:\nHello there."}]}'
+npm run dev
 ```
 
-`choices[0].message.content` 应为中文译文；`usage` 的 token 恒为 `0`（上游不返回用量）。所有响应带 `x-request-id`，排错时一并提供。
+`API_KEY` 对 `/v1/chat/completions` 和 `/v1/models` 必需。客户端可发送 `Authorization: Bearer <API_KEY>`，也接受 `x-api-key`；若两者都给出，Bearer 值优先。API Key 缺失或格式错误时 Worker 返回配置错误；Key 不匹配时返回 401。
 
----
+`DOUBAO_SESSION_ID` 可填 `sessionid` 值、完整 Cookie Header 或浏览器导出的 Cookie JSON；只需 `sessionid` 或 `sessionid_ss`。旧变量 `DOUBAO_COOKIE` 仍作为兼容回退。Cloudflare 配置见 [`wrangler.jsonc`](wrangler.jsonc)；部署凭证请用加密 Secret，不要把密钥写入仓库中的配置文件。
 
-<a id="config"></a>
+## 配置变量
 
-## 配置
-
-| 变量 | 必需 | 默认 | 说明 |
-| --- | --- | --- | --- |
-| `API_KEY` | 是 | — | ≥ 16 字符且不含空白；客户端 Bearer Token |
-| `DOUBAO_SESSION_ID` | 豆包需要 | — | 含 `sessionid`（或 `sessionid_ss`）；只填值即可。只跑 Hy 时可不设 |
-| `DOUBAO_DEFAULT_TARGET_LANG` | 否 | `zh` | 请求未指定目标语言时的兜底 |
-| `DOUBAO_DEFAULT_SCENE` | 否 | `2` | 上游 `scene`（1–6），可用 `x-doubao-scene` 覆盖 |
-| `DOUBAO_MAX_CONCURRENCY` | 否 | `4` | 单请求内并发的批次数（1–4）；遇 `429` 先降到 2 或 1 |
-
-必需变量缺失或非法返回 `503 configuration_error`，`message` 会指明是哪一项。
-
-<details>
-<summary>明文变量还是 Secret，怎么切换</summary>
-
-默认用**明文变量**，`wrangler.jsonc` 设了 `"keep_vars": true`，每次部署保留面板变量，换 Cookie 只需面板改一次。
-
-改用 Secret：`npx wrangler secret put API_KEY`、`npx wrangler secret put DOUBAO_SESSION_ID`，并在 `wrangler.jsonc` 加回 `"secrets": { "required": [...] }`，否则下次 `wrangler deploy` 会删掉这两个 Secret。
-
-| 对比 | 明文变量 | Secret |
+| 变量 | 必需 | 默认值 / 说明 |
 | --- | --- | --- |
-| 面板可读回 | 能，有权限的人都看得到 | 不能，只显示名称 |
-| 改值方式 | 面板直接编辑 | `wrangler secret put` 重写 |
-| 适合 | 单人维护、Cookie 常换 | 多人协作、更在意暴露面 |
+| `API_KEY` | 是 | 客户端认证密钥；至少 16 个字符且不能含空白 |
+| `DOUBAO_SESSION_ID` | 仅 Doubao | 豆包 Cookie；也可用兼容变量 `DOUBAO_COOKIE` |
+| `DOUBAO_DEFAULT_TARGET_LANG` | 否 | `zh`，Doubao 默认目标语言 |
+| `DOUBAO_DEFAULT_SCENE` | 否 | `2`，Doubao 场景，范围 1–6 |
+| `DOUBAO_MAX_CONCURRENCY` | 否 | `4`，Doubao 批次并发，范围 1–4 |
+| `HY_DEFAULT_TARGET_LANG` | 否 | Hy 默认目标语言为 `zh`；未设置时 Hy 不继承 Doubao 的语言变量 |
 
-> 两者不要混用：面板是明文、配置却写 `secrets.required`，构建会报 `The following required secrets have not been set`。
+通过 `x-doubao-scene` 设置请求的 Doubao 场景，否则读取 `DOUBAO_DEFAULT_SCENE`；Worker 不读取正文中的 `doubao_scene`。缺失或无效的 `API_KEY`、缺失的 Doubao Cookie 返回 `503 configuration_error`；实际被选用的默认目标语言若无效，则返回 `400`。Hy 的目标语言优先使用请求显式值，其次是提示/上下文，最后回退到 `HY_DEFAULT_TARGET_LANG` 或 `zh`；不支持的显式 Hy 语言返回 `400` 并列出可用代码。
 
-</details>
+## 调用示例
 
-> 面板改完变量**不等于生效**：Git 连接的 Worker 会先生成新版本，需到「部署」页把该版本提升到 100% 流量再复测。
-
----
-
-<a id="client"></a>
-
-## 客户端接入
-
-```python
-from openai import OpenAI
-
-client = OpenAI(base_url="https://<你的 Worker 域名>/v1", api_key="<API_KEY>")
-resp = client.chat.completions.create(
-    model="doubao-ai-translation",
-    messages=[{"role": "user", "content": "Translate to Chinese:\nHello there."}],
-)
-print(resp.choices[0].message.content)
+```sh
+curl "$WORKER_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"hy-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello world."}],"stream":false}'
 ```
 
-字幕类客户端的 `subtitle` / `subtitle-context` 模式必须由客户端主动带 `x-doubao-context-mode` 请求头——Worker **不会**根据内容猜这是网页还是字幕。
+把模型改成 `doubao-ai-translation` 即可使用 Doubao（需要配置 Cookie）。通用 OpenAI 客户端可将 Base URL 设为 `https://<worker-host>/v1`，API Key 填 `API_KEY`。
 
----
+## 请求限制
 
-<a id="modes"></a>
+字符数按 JavaScript 字符串长度（UTF-16 code units）计算；HTTP 正文上限另按字节计算。Worker 的 256 KiB 正文上限为 20,000 字符输入及 JSON 包装留出空间，输入仍受以下字符、单元和批次限制。
 
-## 字幕模式
+| 限制 | Doubao | Hy |
+| --- | ---: | ---: |
+| HTTP 请求体 | 256 KiB | 256 KiB |
+| 正文字符总长 | 20,000 | 40,000 |
+| 单翻译单元 | 10,000 | 10,000 |
+| 翻译单元数 | 最多 200 | 最多 200（分 4 批，每批最多 50） |
+| 上游批次 | 最多 4；每批 ≤ 50 单元且 ≤ 10,000 字符 | 最多 4；每批 ≤ 50 单元且 ≤ 10,000 字符 |
+| 上游单次响应原始字节 | 512 KiB | 512 KiB |
+| 最终译文 UTF-8 字节 | 256 KiB | 256 KiB |
 
-模式由请求头 `x-doubao-context-mode` 决定，省略即 `default`。
+超出请求、正文、单元或批次限制时以 `413 request_too_large` 返回。Hy 上游每次只接收一个翻译单元；字幕模式的 `%%` 与空行会由本地代码保留，Hy 不会把相邻字幕句子拼接后送往上游。Doubao `subtitle-context` 的拼接收束阈值是 800 字符。
 
-| 模式 | 取值 | 拆分方式 | 适用 |
-| --- | --- | --- | --- |
-| 逐行 | 省略 / `default` | 每个非空行一个单元 | 网页整页翻译 |
-| 字幕逐条 | `subtitle` | 独立一行的 `%%` 才是边界，字幕内部换行原样保留 | 客户端已按字幕条组包 |
-| 字幕缝合 | `subtitle-context` | 同 `subtitle`，但先把被切碎的 cue 缝成整句再翻译，译文按原 cue 边界回填 | 字幕把一句话拆成多条 cue 的客户端 |
-
-整批字幕一次请求内一起发给豆包（`raw_text` 本身就是数组），对齐由上游返回的 `index` 保证，**不依赖模型回显 `%%`**（要求模型复读分隔符时 5 条以上批次实测 100% 失败）。单条上限 10,000 字符，含空白的字幕条会并入分隔符。
-
-`subtitle-context` 额外做**句子缝合**：上游接口没有 prompt/上下文通道、也不会把数组里相邻项当作上下文，所以被拆开的句子必须先合并再翻译。Worker 会把相邻 cue 拼成一句（遇到句末标点或累计 800 字符才收束）发给上游，再把整句译文按各 cue 的原始长度比例切回原 cue 行——语义完整，但在极碎的 cue 下可能断在词组中间。与 magpie 插件行为一致。
-
----
-
-<a id="api"></a>
-
-## 接口参考
-
-| 方法与路径 | 鉴权 | 说明 |
-| --- | --- | --- |
-| `POST /v1/chat/completions` | 必需 | 翻译入口（`Authorization: Bearer` 或 `x-api-key`），按 `model` 分派豆包或 Hy |
-| `GET /v1/models` | 必需 | OpenAI 格式模型列表（3 个豆包模型 + `hy-translation`）；不需要 `DOUBAO_SESSION_ID` |
-| `GET /health` | 无需 | 健康检查 |
-| `OPTIONS ...` | 无需 | 预检，返回 `204` |
-
-请求体：`messages`（必填，最后一条 `user` 的 `content` 必须是字符串）；`model`（默认 `doubao-ai-translation`，可选 `volcengine-translate`、`microsoft-translator`、`hy-translation`，旧名 `doubao-ai` 等价，其他值 `404 model_not_found`）；`stream`（`true` 返回 SSE）；`target_lang`（目标语言，优先级最高）；`tools` / `functions` / `reasoning` 出现即 `400 unsupported_feature`。
-
-请求头：`x-doubao-target-lang`（优先级低于 body `target_lang`）、`x-doubao-scene`（1–6）、`x-doubao-context-mode`。
-
-**同一个路径上的两个上游**：`model` 为 `hy-translation` 时请求走腾讯 Hy 匿名接口，其余走豆包。Hy 分支不需要 `DOUBAO_SESSION_ID`，但仍要 `API_KEY`；文本上限 40,000 字符（4 批 × 10,000），单单元 10,000；并发 4；目标语言用 Hy 原生的 38 个码（含 `zh-TR` 繁体、`yue`），不支持的语言返回 `400 target_lang`。token 在 isolate 内缓存，首次请求多一次匿名登录往返。
-
-**目标语言优先级**：① body `target_lang` → ② 头 `x-doubao-target-lang` → ③ `user` 开头指令（`Translate to Chinese:` / `翻译成中文：`，可省冒号）→ ④ `system` / `developer` 里的语言名 → ⑤ `DOUBAO_DEFAULT_TARGET_LANG`。移除指令后无正文 `400 empty_translation_input`，多条 system 冲突 `400 invalid_request`，语言无法识别 `400 unsupported_target_language`。
-
-> 发给上游的请求体固定为 `{raw_text, target_lang, translate_service, scene, frontend_source}`，所以提示词、术语表、多轮、工具、推理参数一律不生效；`system` / `developer` 只用于猜语言。
-
----
-
-<a id="limits"></a>
-
-## 限制与超时
-
-| 项目 | 上限 | 超出 |
-| --- | --- | --- |
-| HTTP 请求体 | 256 KiB（`\uXXXX` 转义下仍容纳 20,000 字符） | `413 request_too_large` |
-| 翻译正文总长 | 20,000 字符 | `413 request_too_large` |
-| 单行 / 单条字幕 / 上下文组 | 10,000 字符 | `413 request_too_large` |
-| 非空翻译单元 | 200 个 | `413 request_too_large` |
-| 上游批次 | ≤ 4 批（每批 ≤ 50 单元且 ≤ 10,000 字符） | `413 request_too_large` |
-| 译文总量 | 256 KiB | `502 upstream_stream_error` |
-| 单批 / 整个请求超时 | 45 秒 / 90 秒 | `504 upstream_timeout` |
-
-网页翻译建议每批 25 行左右。HTML、YAML、`text` 包装模板会被拒绝（`400 unsupported_input`），但正文里的 `<br>`、`a < b` 不会误判。
-
----
-
-<a id="errors"></a>
+Worker 的单次翻译调用期限为 45 秒、整次翻译期限为 90 秒；Hy 匿名登录另有 10 秒期限。Doubao 批次并发由环境变量设置，Hy 翻译单元并发固定为 4。`/health` 只检查 Worker 进程，不验证这些上游服务可用性。
 
 ## 错误与重试
 
-| 状态 | `code` | 含义 |
-| --- | --- | --- |
-| `400` | `invalid_request` | JSON、参数或上下文模式不合法 |
-| `400` | `unsupported_input` | 用了 HTML / YAML 等不支持的模板 |
-| `400` | `empty_translation_input` | 剥掉指令后没有正文 |
-| `400` | `unsupported_feature` | 请求了工具、推理等不支持的能力 |
-| `400` | `unsupported_target_language` | 目标语言无法识别 |
-| `401` | `unauthorized` | API Key 缺失或错误 |
-| `405` | `method_not_allowed` | 对 `/v1/chat/completions` 用了非 POST |
-| `400` | `target_lang` | Hy：目标语言未指定或不在它的 38 个码里（消息列出全部码） |
-| `400` | `upstream_rejected` | Hy：上游判定请求不合法 |
-| `400` | `content_filtered` | Hy：内容被过滤 |
-| `401` | `sign_in_expired` | Hy：匿名令牌失效且重登后仍被拒 |
-| `502` | `sign_in_failed` | Hy：匿名登录失败（网络或上游 5xx） |
-| `502` | `empty_translation` | Hy：上游返回空译文 |
-| `502` | `upstream_error` / `upstream_bad_response` | Hy：流内错误帧或响应无法解析 |
-| `429` | `upstream_rate_limited` | Hy：上游限流 |
-| `404` | `model_not_found` / `not_found` | 模型不在列表内，或路径错误 |
-| `413` | `request_too_large` | 超过请求体、正文、单元数或批次限制 |
-| `429` | `upstream_rate_limit` | 豆包上游 429 限流（带 `Retry-After`） |
-| `429` | `upstream_quota_exceeded` | 风控配额用尽（上游 `710022002` / `710022013`） |
-| `499` | `request_cancelled` | 客户端在翻译完成前断开 |
-| `502` | `upstream_auth_error` | 豆包登录态失效（Cookie 过期，上游 `710012001`） |
-| `502` | `upstream_http_error` / `upstream_network_error` | 上游 HTTP 或网络失败 |
-| `502` | `upstream_incomplete_result` / `upstream_stream_error` | 上游返回不完整或格式异常 |
-| `503` | `configuration_error` | 必需或可选变量不合法 |
-| `504` | `upstream_timeout` | 上游超时 |
+错误采用 OpenAI 风格 JSON 信封，包含 `error.code`；Worker 响应附带 `x-request-id`。常见状态码：`400` 请求、语言或功能不受支持；`401` API Key 错误；`404` 未知路径/模型；`405` 方法不支持；`413` 请求超限；`429` 上游限流；`499` 请求取消；`502` 上游错误；`503` Worker 配置错误；`504` 请求超时。
 
-OpenAI 错误结构：`401` → `authentication_error`、其他 4xx → `invalid_request_error`、`429` → `rate_limit_error`、5xx → `api_error`，原因看 `code`。
+网络失败与上游 5xx 最多重试一次。Hy 遇到 401/403 时会重新匿名登录并重试一次；429 不重试。Worker 会在 API 响应中提供 CORS 头，预检允许 `authorization`、`content-type`、`x-api-key`、`x-doubao-target-lang`、`x-doubao-scene`、`x-doubao-context-mode`，并暴露 `retry-after` 与 `x-request-id`。
 
-重试：上游 `5xx` / 网络异常自动重试 1 次（退避 `200–399 ms`）；`429`、超时、客户端断开不重试；`Retry-After` 只透传纯秒数或 HTTP-date。
-
-`stream: true` 返回标准 `chat.completion.chunk`，顺序为 `delta{role,content}` → `delta{} + finish_reason:stop` → `[DONE]`；带 `include_usage` 时追加一条零 token 用量事件。译文在发第一个事件前已完整生成（首字延迟同普通请求）。
-
----
-
-<a id="security"></a>
-
-## 安全
-
-| 事项 | 说明 |
-| --- | --- |
-| 公开仓库 | 提交、Issue、PR 都不要出现真实 Cookie 或 Key；`.dev.vars*` 已忽略 |
-| 明文变量 = 面板可见 | 有账户权限的人都读得到值 |
-| Cookie 等价于账号 | `sessionid` 泄露即可冒用你的豆包登录态 |
-| Key 只影响本项目 | 泄露后换一个即可，记得同步所有客户端 |
-| CORS 是 `*` | 任何网站都能调用，但仍需带 Key，别把 Key 写进前端 |
-
-> Cookie 过期时返回 `502 upstream_auth_error`，重新取 Cookie 覆盖 `DOUBAO_SESSION_ID` 即可。
-
----
-
-<a id="local"></a>
-
-## 本地开发
+## 开发、测试与生成文件
 
 ```sh
-git clone https://github.com/LINKKDON/magpie-translate.git
-cd magpie-translate/worker && npm ci
-cp .dev.vars.example .dev.vars      # Windows PowerShell: Copy-Item
-npm run dev                          # wrangler dev，会先跑 npm run build
+# 根目录插件单元/集成测试
+npm test
+
+# Worker 包目录：构建并运行 Worker 回归测试
+cd worker
+npm run build
+
+# 单独运行回归测试，或校验生成包与当前源码完全一致
+npm test
+npm run check
 ```
 
-`npm run build` = `node scripts/build.mjs`（从 `../src` 打包出 `worker.js`）+ `node --check worker.js`（语法）+ `node test-hardening.mjs`（100 项回归）+ `node check-size.mjs`（≤ 45,000 字节）。
+`worker/worker.js` 是生成产物：`worker/scripts/build.mjs` 从 `worker/src/worker-entry.mjs` 与根目录共享 `src/` 打包成单文件 ES module。不要手工编辑生成文件；修改任一共享源码后重新构建。`npm run build` 会生成文件、执行 Node 语法检查、运行 `test-hardening.mjs` 回归测试，并检查 Worker 包大小；`npm run check` 不写文件，只验证生成产物与当前源码一致。`npm run dev` 启动 Wrangler 本地开发服务。
 
-> `worker.js` 是生成物，**不要手改**。改逻辑请改根目录 `src/`，再 `npm run build`；`npm run check` 会在 CI/本地校验 `worker.js` 与源码是否同步。回归覆盖语言解析与优先级、CORS、`429`/`Retry-After`、`5xx` 与网络重试、超时与客户端取消、SSE 完整性、批次并发、字幕拆分与上下文模式、`400`/`413` 边界。
+## 致谢与许可
 
-> 模拟测试不能替代真实账号与 Cookie 的联调，上线后请用真实客户端做一次端到端验收。
+- 豆包翻译内核源自 [mu-zi-lee/magpie-doubao-translate](https://github.com/mu-zi-lee/magpie-doubao-translate)；本 Worker 形态由本仓库实现。
+- 插件协议生态参考 [yetone/magpie](https://github.com/yetone/magpie)。
+- Hy 实现参考 [cdredfox/magpie-hy-translate](https://github.com/cdredfox/magpie-hy-translate)；署名见根目录 [NOTICE](../NOTICE)。
 
----
-
-<a id="troubleshoot"></a>
-
-## 排错
-
-| 现象 | 处理 |
-| --- | --- |
-| `401 unauthorized` | Key 与 `API_KEY` 不一致，或多空格 / 引号 |
-| `503 configuration_error` | 变量缺失或越界，看响应 `message` |
-| `404 model_not_found` | 模型名不在列表（省略即 `doubao-ai-translation`） |
-| `400 unsupported_input` | 模板不是纯文本，换成 `Translate to {{to}}:\n\n{{text}}` |
-| `502 upstream_auth_error` | Cookie 过期，重新取 Cookie 覆盖 |
-| `429 upstream_rate_limit` | 请求太密：`DOUBAO_MAX_CONCURRENCY` 降到 1–2 或按 `Retry-After` 退避 |
-| `413 request_too_large` | 一次发太多：网页建议每批 25 行左右（硬上限 50 单元/批、4 批），字幕单条/组 ≤ 10,000 字符 |
-| 字幕上下句不连贯 | 客户端没带 `x-doubao-context-mode`，或用了 `subtitle` 而非 `subtitle-context` |
-| 提示词 / 术语表没反应 | 上游只收正文和语言，本就不支持 |
-| 面板改变量线上没变 | 新版本未承接流量，去「部署」页提升到 100% |
-
----
-
-<a id="license"></a>
-
-## 许可
-
-- 当前版本 `0.8.0`，完整历史见 [CHANGELOG.md](CHANGELOG.md)
-- 豆包翻译内核源自 [mu-zi-lee/magpie-doubao-translate](https://github.com/mu-zi-lee/magpie-doubao-translate)，本仓库在其基础上重构与维护（仅豆包翻译内核来自该项目；Worker 形态为本仓库自有实现）
-- Hy 实现参考 [cdredfox/magpie-hy-translate](https://github.com/cdredfox/magpie-hy-translate)（MIT），署名见 [NOTICE](../NOTICE)
-- MIT License，见 [LICENSE](LICENSE)
-
-<div align="center">
-
-<sub>只用本人账号，别把 Cookie 和 Key 交给任何人</sub>
-
-</div>
+本项目以 [MIT 许可证](../LICENSE) 发布。

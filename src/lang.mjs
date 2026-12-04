@@ -399,10 +399,12 @@ export function stripInstruction(content) {
     content.slice(prefix.length).replace(/^(?:\r\n|\r|\n)+/, "");
 
   const colonMatch =
-    content.match(/^(?:please\s+)?translate[^\n:：]{1,160}[:：][ \t]*/i) ??
-    content.match(/^(?:请)?翻译(?:成|为)[^\n:：]{1,80}[:：][ \t]*/);
+    content.match(/^(?:please[ \t]+)?translate\b[^\r\n:：]{0,160}?\b(?:to|into)[ \t]+[^\s:：][^\r\n:：]{0,160}[:：][ \t]*/i) ??
+    content.match(/^(?:请)?翻译(?:成|为)[ \t]*[^\s:：][^\r\n:：]{0,80}[:：][ \t]*/);
 
-  if (colonMatch) {
+  // A direction and a non-empty payload distinguish a translation wrapper
+  // from headings such as "Translate history:" and directive-only source text.
+  if (colonMatch && bodyStart(colonMatch[0]).trim() !== "") {
     return { instruction: colonMatch[0], body: bodyStart(colonMatch[0]) };
   }
 

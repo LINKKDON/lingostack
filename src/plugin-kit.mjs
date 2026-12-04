@@ -76,6 +76,59 @@ export function createClientCache(limit = 16) {
   };
 }
 
+/** Wait for shared work without allowing one caller to cancel other waiters. */
+export function waitWithSignal(promise, signal) {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const settle = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", aborted);
+      callback(value);
+    };
+    const aborted = () => settle(reject, signal.reason ?? new DOMException("Aborted", "AbortError"));
+    // Attach both handlers even when already aborted: the supplied work may
+    // reject later and must never become an unhandled rejection.
+    Promise.resolve(promise).then((value) => settle(resolve, value), (error) => settle(reject, error));
+    if (signal.aborted) aborted();
+    else signal.addEventListener("abort", aborted, { once: true });
+  });
+}
+
+/** Bound allocation by raw bytes; cancel unfinished reads and always release. */
+export async function readBoundedText(source, { limit, signal, overflow }) {
+  signal?.throwIfAborted();
+  const reader = source.body?.getReader?.();
+  if (!reader) {
+    const text = typeof source.text === "function" ? await waitWithSignal(source.text(), signal) : "";
+    if (new TextEncoder().encode(text).byteLength > limit) throw overflow();
+    return text;
+  }
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  let finished = false;
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      const { done, value } = await waitWithSignal(reader.read(), signal);
+      if (done) {
+        finished = true;
+        return text + decoder.decode();
+      }
+      bytes += value.byteLength;
+      if (bytes > limit) throw overflow();
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    if (!finished) {
+      try { void reader.cancel().catch(() => {}); } catch { /* already closed */ }
+    }
+    reader.releaseLock();
+  }
+}
+
 /**
  * The loader gate both providers run before any upstream work: same-origin POST
  * to a known protocol path, JSON object body under the byte ceiling, adapted to
@@ -88,10 +141,11 @@ export async function readAdaptedRequest(request, { baseURL, maxBodyBytes, optio
   if (requestUrl.origin !== new URL(baseURL).origin || request.method !== "POST" || !protocol) {
     throw invalid("Unsupported translation endpoint.");
   }
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).length > maxBodyBytes) {
-    throw tooLarge("Translation request is too large.");
-  }
+  const raw = await readBoundedText(request, {
+    limit: maxBodyBytes,
+    signal: request.signal,
+    overflow: () => tooLarge("Translation request is too large."),
+  });
   let body;
   try {
     body = JSON.parse(raw);

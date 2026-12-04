@@ -6,6 +6,20 @@
 
 import { ServiceError, invalid, tooLarge, upstreamError } from "../errors.mjs";
 import { LIMITS } from "../limits.mjs";
+import { readBoundedText, waitWithSignal } from "../plugin-kit.mjs";
+
+const responseOverflow = () => upstreamError("Hy response is too large.", "upstream_stream_error", 502);
+const readResponse = async (response, signal) => {
+  try {
+    return await readBoundedText(response, { limit: LIMITS.upstreamResponseBytes, signal, overflow: responseOverflow });
+  } catch (error) {
+    if (signal?.aborted || error?.name === "AbortError" || error?.name === "TimeoutError" || error instanceof ServiceError) throw error;
+    throw upstreamError(`Hy 响应读取失败：${error?.message ?? String(error)}`, "upstream_network_error", 502);
+  }
+};
+const discard = (response) => {
+  try { void response.body?.cancel().catch(() => {}); } catch { /* already closed */ }
+};
 
 const HY_BASE = "https://translate.hunyuan.tencent.com";
 const LOGIN_PATH = "/api/login/anon";
@@ -36,7 +50,7 @@ function signInExpired(message = "Hy 匿名登录已失效，请重新登录。"
  * An anonymous identity: one `deviceId`, one token, refreshed on demand.
  * `authorize` is single-flight, so ten concurrent batches share one login.
  */
-export function createHyAuth({ deviceId, fetchImpl = globalThis.fetch } = {}) {
+export function createHyAuth({ deviceId, fetchImpl = globalThis.fetch, loginTimeoutMs = LIMITS.hyLoginTimeoutMs } = {}) {
   const id = String(deviceId ?? "").trim();
   if (!id) throw new ServiceError("device_id_missing", 401, "Hy 匿名身份缺失，请重新登录。");
   let current = null;
@@ -57,15 +71,23 @@ export function createHyAuth({ deviceId, fetchImpl = globalThis.fetch } = {}) {
       body: JSON.stringify({ deviceId: id }),
       signal,
     });
+    if (signal?.aborted) {
+      discard(res);
+      signal.throwIfAborted();
+    }
     if (!res.ok) {
+      discard(res);
       throw upstreamError(`Hy 匿名登录失败 (HTTP ${res.status})`, "sign_in_failed", 502);
     }
-    const data = await res.json().catch(() => null);
+    const raw = await readResponse(res, signal);
+    let data = null;
+    try { data = JSON.parse(raw); } catch { /* checked below */ }
     const userId = data?.userId ?? data?.user_id;
     const token = data?.token;
     if (typeof userId !== "string" || !userId || typeof token !== "string" || !token) {
       throw upstreamError("Hy 匿名登录返回了意外的格式", "sign_in_failed", 502);
     }
+    signal?.throwIfAborted();
     const maxAge = Number(data?.maxAge ?? data?.max_age ?? 0);
     current = {
       userId,
@@ -76,25 +98,28 @@ export function createHyAuth({ deviceId, fetchImpl = globalThis.fetch } = {}) {
     return current;
   };
 
+  const sharedLogin = () => {
+    if (!inflight) {
+      // Never bind this shared operation to a translation request's signal.
+      // A finite independent deadline still clears an abandoned login.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new DOMException("Hy login timed out.", "TimeoutError")), loginTimeoutMs);
+      inflight = waitWithSignal(login({ signal: controller.signal }), controller.signal)
+        .finally(() => { clearTimeout(timer); inflight = null; });
+    }
+    return inflight;
+  };
   return {
     deviceId: id,
     async authorize({ signal } = {}) {
+      signal?.throwIfAborted();
       if (valid(current)) return current;
-      if (!inflight) {
-        inflight = login({ signal }).finally(() => {
-          inflight = null;
-        });
-      }
-      return inflight;
+      return waitWithSignal(sharedLogin(), signal);
     },
     async reauthorize({ signal } = {}) {
+      signal?.throwIfAborted();
       current = null;
-      if (!inflight) {
-        inflight = login({ signal }).finally(() => {
-          inflight = null;
-        });
-      }
-      return inflight;
+      return waitWithSignal(sharedLogin(), signal);
     },
   };
 }
@@ -109,6 +134,7 @@ export function createSseState() {
  * separated by a blank line; `data:` lines carry one JSON payload each.
  */
 export function feedSse(state, chunk) {
+  if (state.done || state.error || state.blocked) return state;
   state.buffer += chunk;
   const frames = state.buffer.split(/\r?\n\r?\n/);
   state.buffer = frames.pop() ?? "";
@@ -121,7 +147,7 @@ export function feedSse(state, chunk) {
     const data = lines.join("\n").trim();
     if (data === "[DONE]") {
       state.done = true;
-      continue;
+      break;
     }
     let payload;
     try {
@@ -131,7 +157,7 @@ export function feedSse(state, chunk) {
     }
     if (payload && typeof payload === "object" && payload.error) {
       state.error = String(payload.error.message ?? "upstream reported an error");
-      continue;
+      break;
     }
     const delta = payload?.choices?.[0]?.delta?.content;
     if (typeof delta === "string" && delta) state.text += delta;
@@ -142,7 +168,11 @@ export function feedSse(state, chunk) {
     if (finish === "stop") state.done = true;
     else if (finish === "content_filter") state.blocked = true;
     else if (finish === "error") state.error ??= "upstream finish_reason=error";
+    if (state.done || state.error || state.blocked) break;
   }
+  // Terminal frames close the logical stream, including any trailing partial
+  // frame from the same transport chunk. Later feeds must be no-ops.
+  if (state.done || state.error || state.blocked) state.buffer = "";
   return state;
 }
 
@@ -179,6 +209,7 @@ export async function translateSegment({
   signal,
   fetchImpl = globalThis.fetch,
 }) {
+  signal?.throwIfAborted();
   const source = String(text ?? "").trim();
   if (!source) return { text: "", detected: null };
   if (source.length > HY_MAX_CHARS) {
@@ -212,7 +243,7 @@ export async function translateSegment({
     } catch (error) {
       // An abort belongs to the caller (499/504); anything else is a transport
       // failure and must not surface as a 500 internal error.
-      if (signal?.aborted || error instanceof ServiceError) throw error;
+      if (signal?.aborted || error?.name === "AbortError" || error?.name === "TimeoutError" || error instanceof ServiceError) throw error;
       throw upstreamError(
         `Hy 请求失败：${error?.message ?? String(error)}`,
         "upstream_network_error",
@@ -225,7 +256,7 @@ export async function translateSegment({
     try {
       return await attempt({ signal });
     } catch (error) {
-      if (signal?.aborted || error instanceof ServiceError) throw error;
+      if (signal?.aborted || error?.name === "AbortError" || error?.name === "TimeoutError" || error instanceof ServiceError) throw error;
       throw upstreamError(
         `Hy 登录失败：${error?.message ?? String(error)}`,
         "sign_in_failed",
@@ -237,23 +268,39 @@ export async function translateSegment({
   // A transport failure or a 5xx is retried once, as the Doubao path does;
   // 401/403 re-login below has its own single retry, and 429 is never retried
   // (it would only add load to a limit that already answered).
-  const attempt = async () => send(await login(auth.authorize));
+  let credentials = await login(auth.authorize);
+  let retries = 0;
+  let refreshed = false;
   let res;
-  try {
-    res = await attempt();
-  } catch (error) {
-    const retriable = error instanceof ServiceError && error.code === "upstream_network_error";
-    if (!retriable || signal?.aborted) throw error;
-    res = await attempt();
+  for (;;) {
+    signal?.throwIfAborted();
+    try {
+      res = await send(credentials);
+    } catch (error) {
+      const retriable = error instanceof ServiceError && error.code === "upstream_network_error";
+      if (!retriable || signal?.aborted || retries >= 1) throw error;
+      retries += 1;
+      continue;
+    }
+    if ((res.status === 401 || res.status === 403) && !refreshed) {
+      discard(res);
+      refreshed = true;
+      credentials = await login(auth.reauthorize);
+      continue;
+    }
+    if (res.status >= 500 && retries < 1) {
+      discard(res);
+      retries += 1;
+      continue;
+    }
+    break;
   }
-  if (res.status >= 500) res = await attempt();
   if (res.status === 401 || res.status === 403) {
-    // A rejected token is retried exactly once, with a fresh anonymous login.
-    res = await send(await login(auth.reauthorize));
+    discard(res);
+    throw signInExpired();
   }
-  if (res.status === 401 || res.status === 403) throw signInExpired();
   if (!res.ok) {
-    const detail = await res.text().catch(() => "");
+    const detail = await readResponse(res, signal);
     const message = upstreamMessage(res.status, detail);
     if (res.status === 429) throw upstreamError(message, "upstream_rate_limited", 429);
     if (res.status === 400) throw invalid(message, "upstream_rejected");
@@ -262,7 +309,9 @@ export async function translateSegment({
 
   const type = res.headers.get("content-type") ?? "";
   if (type.includes("application/json")) {
-    const payload = await res.json().catch(() => null);
+    const raw = await readResponse(res, signal);
+    let payload = null;
+    try { payload = JSON.parse(raw); } catch { /* checked below */ }
     const parsed = readJsonBody(payload);
     if (!parsed) throw upstreamError("Hy 返回了无法解析的响应。", "upstream_bad_response", 502);
     if (!parsed.text) throw upstreamError("Hy 返回了空译文。", "empty_translation", 502);
@@ -273,26 +322,30 @@ export async function translateSegment({
   const reader = res.body?.getReader?.();
   if (!reader) throw upstreamError("Hy 返回了空的响应体。", "upstream_bad_response", 502);
   const decoder = new TextDecoder();
-  for (;;) {
-    let chunk;
-    try {
-      chunk = await reader.read();
-    } catch (error) {
-      if (signal?.aborted || error instanceof ServiceError) throw error;
-      throw upstreamError(
-        `Hy 响应读取失败：${error?.message ?? String(error)}`,
-        "upstream_network_error",
-        502,
-      );
+  let bytes = 0;
+  let finished = false;
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      const { done, value } = await waitWithSignal(reader.read(), signal);
+      if (done) { finished = true; break; }
+      bytes += value.byteLength;
+      if (bytes > LIMITS.upstreamResponseBytes) throw responseOverflow();
+      feedSse(state, decoder.decode(value, { stream: true }));
+      if (state.done || state.error || state.blocked) break;
     }
-    const { done, value } = chunk;
-    if (done) break;
-    feedSse(state, decoder.decode(value, { stream: true }));
-    if (state.done) break;
+    feedSse(state, decoder.decode());
+    // The last frame may arrive without its blank-line terminator.
+    if (state.buffer.trim()) feedSse(state, "\n\n");
+  } catch (error) {
+    if (signal?.aborted || error?.name === "AbortError" || error?.name === "TimeoutError" || error instanceof ServiceError) throw error;
+    throw upstreamError(`Hy 响应读取失败：${error?.message ?? String(error)}`, "upstream_network_error", 502);
+  } finally {
+    if (!finished) {
+      try { void reader.cancel().catch(() => {}); } catch { /* already closed */ }
+    }
+    reader.releaseLock();
   }
-  feedSse(state, decoder.decode());
-  // The last frame may arrive without its blank-line terminator.
-  if (state.buffer.trim()) feedSse(state, "\n\n");
 
   if (state.blocked) throw invalid("Hy 拒绝翻译该内容（内容过滤）。", "content_filtered");
   if (state.error) throw upstreamError(`Hy 翻译失败：${state.error}`, "upstream_error", 502);

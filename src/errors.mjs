@@ -44,7 +44,7 @@ export function errorType(status) {
  * Any thrown value as an OpenAI-shaped error body. A non-ServiceError (a bug,
  * a network TypeError) becomes a 500 rather than leaking a stack to the user.
  */
-export function errorPayload(error, fallback = "Doubao Translation failed.") {
+export function errorPayload(error, fallback = "Translation failed.") {
   const known = error instanceof ServiceError;
   const status = known && Number.isInteger(error.status) ? error.status : 500;
   return {
@@ -71,7 +71,7 @@ export function abortError(error, { timeoutSignal, requestSignal } = {}) {
     error?.name === "AbortError" ||
     timeoutSignal?.aborted === true;
   if (timedOut) {
-    return upstreamError("Doubao request timed out.", "upstream_timeout", 504);
+    return upstreamError("Upstream request timed out.", "upstream_timeout", 504);
   }
   return null;
 }

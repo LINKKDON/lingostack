@@ -350,6 +350,13 @@ export async function fetchAccountInfo({ cookie, fetchImpl = globalThis.fetch, s
       cookie: cookieHeader,
     },
   });
+  if (!responseOk(response)) {
+    try { void response.body?.cancel().catch(() => {}); } catch { /* already closed */ }
+    if (response.status === 401 || response.status === 403) {
+      throw new ServiceError("upstream_auth_error", 401, "Doubao login has expired. Sign in again with a new Cookie.");
+    }
+    throw upstreamError(`Doubao account lookup failed (HTTP ${response.status}).`, "upstream_http_error", 502);
+  }
   let body = "";
   try {
     body = typeof response.text === "function" ? await response.text() : "";
@@ -363,20 +370,25 @@ export async function fetchAccountInfo({ cookie, fetchImpl = globalThis.fetch, s
     payload = null;
   }
   const data = payload?.data;
-  const uid = String(data?.user_id_str ?? data?.user_id ?? "").trim();
+  const rawUid = data?.user_id_str ?? data?.user_id;
+  const uid = typeof rawUid === "string"
+    ? rawUid.trim()
+    : typeof rawUid === "number" && Number.isSafeInteger(rawUid) && rawUid >= 0
+      ? String(rawUid)
+      : "";
+  const validUid = /^\d+$/.test(uid);
   if (
-    !responseOk(response) ||
-    !data ||
-    !uid ||
-    uid === "0" ||
-    data.is_visitor_account === true ||
-    payload?.message === "error"
+    (validUid && /^0+$/.test(uid)) ||
+    data?.is_visitor_account === true
   ) {
     throw new ServiceError(
       "upstream_auth_error",
       401,
       "Doubao login has expired. Sign in again with a new Cookie.",
     );
+  }
+  if (!isRecord(data) || !validUid || payload?.message === "error") {
+    throw upstreamError("Doubao account lookup returned an unexpected format.", "upstream_bad_response", 502);
   }
   const name = String(data.screen_name ?? data.name ?? "").trim();
   return { uid, name };
