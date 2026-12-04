@@ -1,5 +1,6 @@
 # Generate your own random key (at least 16 characters, no whitespace).
 API_KEY=
+# Doubao models only; leave blank when using Hy alone. Treat this as a secret.
 # Paste the sessionid value alone (the part after `sessionid=`), or a full Cookie
 # header / a browser-exported Cookie JSON. Only sessionid (or sessionid_ss) is required.
 DOUBAO_SESSION_ID=

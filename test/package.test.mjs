@@ -21,15 +21,39 @@ test("the manifest keeps what a github: install needs", () => {
   assert.equal(pkg.main, "./src/index.mjs");
   assert.equal(pkg.exports["."], "./src/index.mjs");
   assert.equal(pkg.exports["./server"], "./src/index.mjs");
-  // `files` must ship the code magpie loads and nothing it does not.
-  assert.deepEqual(pkg.files, ["src", "README.md", "README.en.md", "CHANGELOG.md", "LICENSE", "assets", "NOTICE"]);
-  assert.match(pkg.repository.url, /magpie-translate\.git$/u);
+  // Ship runtime code plus the linked documentation tree, without local secrets or installed dependencies.
+  assert.deepEqual(pkg.files, ["src", "README.md", "README.en.md", "CHANGELOG.md", "DISCLAIMER.md", "DISCLAIMER.en.md", "CONTRACT.md", "docs", "worker", "LICENSE", "assets", "NOTICE"]);
+  assert.equal(pkg.repository.url, "git+https://github.com/LINKKDON/lingostack.git");
   assert.match(pkg.bugs.url, /\/issues$/u);
   assert.equal(pkg.license, "MIT");
   assert.ok(pkg.engines.node);
   assert.ok(pkg.magpie.name && pkg.magpie.summary.zh && pkg.magpie.summary.en);
   assert.match(pkg.magpie.summary.zh, /OpenAI Chat Completions/u);
   assert.doesNotMatch(pkg.magpie.summary.zh, /三种协议/u);
+});
+
+test("LingoStack branding, lockfile and Worker deployment name stay aligned", () => {
+  const worker = JSON.parse(read("../worker/package.json"));
+  const lock = JSON.parse(read("../worker/package-lock.json"));
+  const wrangler = read("../worker/wrangler.jsonc");
+  assert.equal(pkg.name, "lingostack");
+  assert.equal(pkg.magpie.name, "译栈 · LingoStack");
+  assert.equal(pkg.bugs.url, "https://github.com/LINKKDON/lingostack/issues");
+  assert.equal(pkg.homepage, "https://github.com/LINKKDON/lingostack#readme");
+  assert.equal(worker.name, "lingostack-worker");
+  assert.equal(lock.name, worker.name);
+  assert.equal(lock.packages[""].name, worker.name);
+  assert.equal(lock.version, worker.version);
+  assert.equal(lock.packages[""].version, worker.version);
+  assert.match(wrangler, /"name"\s*:\s*"lingostack"/u);
+  assert.match(read("../assets/icon.svg"), /aria-label="LingoStack"/u);
+  for (const path of ["../DISCLAIMER.md", "../DISCLAIMER.en.md"]) {
+    assert.match(read(path), /LingoStack/u);
+  }
+  // Brand changes must preserve the existing copyright and upstream notices.
+  assert.equal(read("../LICENSE"), read("../worker/LICENSE"));
+  assert.match(read("../LICENSE"), /Copyright \(c\) 2026 doubao-translate2api contributors/u);
+  assert.match(read("../NOTICE"), /Copyright \(c\) 2026 cdredfox/u);
 });
 
 test("plugin and Worker report the same version", () => {

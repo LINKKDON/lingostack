@@ -1,5 +1,5 @@
-doubao-translate
-===============
+LingoStack (译栈)
+================
 
 The 腾讯 Hy (Hunyuan) translation provider in `src/hy/` was written against the
 wire protocol of magpie-hy-translate, and its request/response handling follows

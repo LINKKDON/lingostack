@@ -1,12 +1,14 @@
 <div align="center">
 
-<img src="./assets/icon.svg" width="96" height="96" alt="magpie-translate">
+<img src="./assets/icon.svg" width="96" height="96" alt="LingoStack · 译栈">
 
-# magpie-translate
+# LingoStack · 译栈
+
+*One stack, languages connected.*
 
 **Doubao web and Tencent Hy translation: one shared core, a magpie plugin and a Cloudflare Worker.**
 
-[![Node.js](https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/) [![CI](https://github.com/LINKKDON/magpie-translate/actions/workflows/ci.yml/badge.svg)](https://github.com/LINKKDON/magpie-translate/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-24-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/) [![CI](https://github.com/LINKKDON/lingostack/actions/workflows/ci.yml/badge.svg)](https://github.com/LINKKDON/lingostack/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](./LICENSE)
 
 [简体中文](README.md) · [Worker 中文说明](worker/README.md) · [Worker English guide](worker/README.en.md)
 
@@ -14,7 +16,15 @@
 
 ---
 
+## Navigation
+
+[Overview and choices](#overview) · [Quick start](#quick-start) · [Requests](#requests-and-target-language) · [Limits](#limits) · [Configuration](#authentication-and-configuration) · [Troubleshooting](#errors-and-troubleshooting) · [Development](#development-and-tests) · [Disclaimer](#disclaimer-summary)
+
+Full guides: [API and configuration](docs/API.en.md) · [Deployment and operations](docs/OPERATIONS.en.md) · [Architecture and development](docs/DEVELOPMENT.en.md).
+
 ## Overview
+
+**LingoStack · 译栈** is the project's new brand. The repository and plugin source are `LINKKDON/lingostack` (`github:LINKKDON/lingostack` for installation); the root package is `lingostack`, the Worker package is `lingostack-worker`, and the Wrangler deployment name is `lingostack`. Only the brand, package, repository and deployment names change: Doubao / Hy provider and model IDs, `BASE_URL`, environment variables and existing account IDs remain unchanged. Rebranding does not require recreating accounts. See [Worker migration](worker/README.en.md#renaming-and-migrating-existing-deployments) for existing deployment URLs and settings.
 
 This project exposes Doubao and Tencent Hy translation through **OpenAI Chat Completions**, for plain-text translation only. The repository root is a magpie plugin; `worker/` is a separately deployable Cloudflare Worker. Both share the protocol adapter, language resolution, splitting/reassembly and upstream core in `src/`.
 
@@ -25,19 +35,30 @@ This project exposes Doubao and Tencent Hy translation through **OpenAI Chat Com
 
 Doubao defaults to `doubao-ai-translation`; the legacy name `doubao-ai` still works. Hy also accepts the old name `hy`. Hy maps 38 target-language codes. Doubao language mappings pass the offline suite for 180 Read Frog language labels (178 distinct codes); this is not a guarantee of upstream availability or translation quality for every language. Invalid explicit language or model selections return errors; an unrecognised language hint can fall back to the configured target language.
 
+### Choose a deployment form
+
+| Need | Choose | Credentials and operations |
+| --- | --- | --- |
+| Already using magpie and want translation providers in the host | magpie plugin | The host manages sign-in and requests; install through its plugin entry, without deploying a separate HTTP service |
+| Want an HTTP endpoint for OpenAI-compatible clients or your own integration | Cloudflare Worker | Deploy and manage `API_KEY`, upstream credentials, access, logs and costs yourself |
+
+Suitable for plain text, line-based text and subtitle translation integration; not general chat, knowledge Q&A, tool calling or a substitute for official API permission. Both forms share a core but differ in authentication, input limits and timeouts. Check the tables below when switching forms rather than copying host settings directly into Worker configuration.
+
 ## Supported behavior
 
 - The translation protocol is only `POST /v1/chat/completions`. The Worker additionally exposes `GET /v1/models`, `GET /health` and CORS preflight. Responses and Anthropic Messages are not project endpoints.
 - Only the last plain-text `user` message is translated. `system` / `developer` text is used only for target-language inference. Tools, multimodal input, reasoning and structured generation are not translation features. The plugin validates unsupported Chat Completions fields; the Worker shell currently uses a narrower field check.
 - JSON and SSE response formats are available. `stream: true` emits compatibility SSE after the entire translation is ready, rather than live token-by-token output. Reported token usage is 0.
 - `default` splits non-empty lines; `subtitle` uses standalone `%%` lines as cue boundaries and keeps line breaks inside a cue. Sentence stitching in `subtitle-context` is implemented only for Doubao; Hy does not stitch subtitle context and always splits non-empty lines, ignoring the context-mode header.
-- Local splitting/reassembly owns `%%`, blank lines, line endings and unit order; it never depends on a model echoing separators. Hy accepts one translation unit per upstream call.
+- Local splitting/reassembly preserves standalone `%%` boundaries and unit order without asking a model to echo separators. In `default` mode, blank lines and inter-line breaks stay local. Doubao subtitle modes send in-cue line breaks and blank lines upstream with the text; their fidelity depends on the upstream response, not a verbatim line-preservation guarantee. Hy always splits non-empty lines and sends one unit per upstream call.
 
 ## Quick start
 
 ### magpie plugin
 
-1. Add `github:LINKKDON/magpie-translate` in magpie → Settings → Plugins.
+If you already installed `github:LINKKDON/magpie-translate`, update or replace that entry in the host with `github:LINKKDON/lingostack`, verify saved settings and credentials, and avoid enabling both packages at once to prevent duplicate registration. Provider and model IDs remain unchanged, but the host determines whether configuration is keyed by package name. Automatic credential or settings migration is not guaranteed; reconfigure or sign in under the new entry if needed. This does not require recreating upstream accounts.
+
+1. Add `github:LINKKDON/lingostack` in magpie → Settings → Plugins.
 2. For Doubao, choose **Import Doubao Cookie** and import your session Cookie. For Hy, leave the sign-in field blank and press Enter to create an anonymous session.
 3. Select `doubao-ai-translation` or `hy-translation`. The host manages plugin credentials; no Worker API Key is needed.
 
@@ -54,6 +75,34 @@ npm run deploy
 ```
 
 See the [Worker English guide](worker/README.en.md) / [Worker 中文说明](worker/README.md) for deployment and variables.
+
+## Requests and target language
+
+The main request fields are `model`, `messages`, `target_lang` and `stream`. Only the last `user` message's text is translated. Prefer string `content`; tools, images and conversation history do not turn the service into a chat model. JSON translation is in `choices[0].message.content`. With `stream: true`, compatibility SSE starts only after the entire translation is ready and ends with `data: [DONE]`. `stream_options.include_usage: true` can add a compatibility usage chunk containing zeros, not real upstream billing figures.
+
+Target-language priority: an explicit nonempty `target_lang` → `x-doubao-target-lang` → a recognized translation directive at the start of the user text → target-language hints in `system` / `developer` → configured fallback. Invalid nonempty explicit languages return an error; conflicting context targets can also fail. This priority describes valid nonempty values; empty/whitespace handling differs between the plugin and Worker (see the API guide). Do not send an empty string to choose a default. For integrations, send an explicit code such as `zh`, `en` or `ja`. Hy's Cantonese `yue` and Traditional Chinese `zh-TR` are distinct codes. The Hy plugin uses `hyTargetLang`, then `targetLang` when unset; Worker Hy independently uses `HY_DEFAULT_TARGET_LANG` or `zh`.
+
+These commands access your own Worker. `WORKER_URL` is the service origin without `/v1`, and `API_KEY` comes from a protected local environment. Plugin users select the provider and model in magpie; the `.invalid` placeholder origins are not network services to deploy.
+
+```sh
+# Replace <subdomain> with your Cloudflare account subdomain
+export WORKER_URL='https://lingostack.<subdomain>.workers.dev'
+
+# Hy plain-text translation; no Doubao Cookie needed
+curl "$WORKER_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"hy-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello world."}],"stream":false}'
+
+# Doubao subtitle cues + compatibility SSE; server needs a Doubao Cookie
+curl -N "$WORKER_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  -H 'x-doubao-context-mode: subtitle' \
+  -d '{"model":"doubao-ai-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello.\n%%\nHow are you?"}],"stream":true,"stream_options":{"include_usage":true}}'
+```
+
+`%%` must occupy its own line. Use `subtitle-context` for context stitching, implemented only by Doubao; subtitle reassembly is approximate. Doubao plugin scene priority is body `doubao_scene` → `x-doubao-scene` → plugin `scene`. The Worker reads only that header and `DOUBAO_DEFAULT_SCENE`, not the body scene field. See the [API guide](docs/API.en.md) for the full protocol, fields and examples.
 
 ## Limits
 
@@ -84,11 +133,11 @@ These are package-level `rawOptions`; defaults are in root `package.json` under 
 | `targetLang` | `zh` | Fallback target language |
 | `scene` | `2` | Doubao scene, 1–6 |
 | `maxConcurrency` | `4` | Doubao batch concurrency, 1–4 |
-| `requestTimeoutMs` / `totalTimeoutMs` | `45000` / `180000` | Doubao per-batch / total timeout in milliseconds |
-| `authTimeoutMs` | `10000` | Doubao sign-in probe timeout in milliseconds |
-| `maxRetries` | `1` | Doubao 5xx / network retry count |
+| `requestTimeoutMs` / `totalTimeoutMs` | `45000` / `180000` | Doubao per-batch / total timeout; 1000–600000 / 1000–3600000 ms |
+| `authTimeoutMs` | `10000` | Doubao sign-in probe timeout; 1000–120000 ms |
+| `maxRetries` | `1` | Doubao 5xx / network retry count; 0–10 |
 | `hyMaxConcurrency` | `4` | Hy unit concurrency, 1–16 |
-| `hyRequestTimeoutMs` / `hyTotalTimeoutMs` | `60000` / `300000` | Hy per-unit / total timeout in milliseconds |
+| `hyRequestTimeoutMs` / `hyTotalTimeoutMs` | `60000` / `300000` | Hy per-unit / total timeout; 1000–600000 / 1000–3600000 ms |
 | `hyTargetLang` | `zh` | Hy fallback language; also reads `targetLang` when unset |
 
 magpie manages the plugin's Doubao Cookie. Only `sessionid` or `sessionid_ss` is required; a bare session value, full Cookie header or browser-exported Cookie JSON is accepted. Hy signs in using an anonymous `deviceId` without account credentials; login has a separate 10-second timeout, rather than the 60-second translation-unit timeout.
@@ -106,9 +155,28 @@ magpie manages the plugin's Doubao Cookie. Only `sessionid` or `sessionid_ss` is
 
 Both `/v1/chat/completions` and `/v1/models` require `API_KEY`. Hy-only deployments need no Doubao Cookie but still require the Worker API Key. See `worker/wrangler.jsonc` and `worker/.dev.vars.example` for configuration defaults.
 
-## Errors
+## Errors and troubleshooting
 
 Failures use an OpenAI-style JSON envelope with a stable `error.code`. Common statuses: `400` for invalid requests, unsupported features or target languages; `401` for expired plugin credentials or an invalid Worker key; `404` for an unknown model or route; `413` for oversized input; `429` for upstream limits; `499` for client cancellation; `502` for upstream failures; `503` for Worker configuration errors; `504` for upstream timeouts. The plugin adds `X-Magpie-Sign-In: expired` for expired credentials. Doubao defaults to one retry on 5xx/network failure (fixed at one in the Worker). Hy retries network/5xx once and reauthenticates once on 401/403; 429 is not retried. Worker error responses include `x-request-id`.
+
+| Symptom | Check first |
+| --- | --- |
+| Missing plugin providers or models | Verify the installation source, duplicate old/new packages, successful host loading and selected provider |
+| `400` / `404` | Use a plain-text Chat Completions template, valid `target_lang` and a listed model; avoid duplicating `/v1` in the Worker Base URL |
+| `401` | Reauthenticate expired plugin identities; for Worker, compare Bearer key with the deployed Secret, not the Doubao Cookie |
+| `413` | Check text length, line/cue size, unit and batch counts, and request bytes; splitting content does not automatically bypass per-request limits |
+| `429` / `502` / `504` | Reduce concurrency/frequency and check upstream availability; do not retry `429` indefinitely |
+| Worker `503` or healthy process but failed translation | Check the current Worker name and Secrets/vars; `/health` does not probe upstreams, so test the selected model separately |
+| `499` or SSE with no immediate content | `499` means client cancellation; SSE waits for the entire translation, so inspect client timeouts rather than assuming live streaming |
+
+Record redacted status codes, `error.code` and Worker `x-request-id`; never publish Cookies, API Keys or sensitive source text. See the [operations guide](docs/OPERATIONS.en.md) for deployment, privacy checks and incident handling.
+
+## Deployment and privacy checks
+
+- Validate with short, nonsensitive text first. Confirm upstream processing terms and permissions; translation text is sent upstream.
+- Store Worker keys as Secrets and never commit local `.dev.vars`. Restrict users and monitor access, quotas and budgets. Permissive CORS is not access control.
+- Review data processing and logs across hosts, clients, proxies, Cloudflare and upstreams; configure retention and redaction for your actual needs. Keep API Keys out of URLs.
+- Before renaming, check [plugin migration](#magpie-plugin) and [Worker migration](worker/README.en.md#renaming-and-migrating-existing-deployments); retain the old service and rollback settings, then test before cutover.
 
 ## Development and tests
 
@@ -127,7 +195,13 @@ npm run test:worker
 npm --prefix worker run build
 ```
 
-`worker/worker.js` is generated by `worker/scripts/build.mjs` from the Worker shell and shared `src/` code; do not edit it by hand. From repository root, `npm --prefix worker run build` regenerates the bundle, checks syntax, runs regressions and checks bundle size. Rebuild after changing shared source. For local development run `npm --prefix worker run dev`.
+`worker/worker.js` is generated by `worker/scripts/build.mjs` from the Worker shell and shared `src/` code; do not edit it by hand. From repository root, `npm --prefix worker run build` regenerates the bundle, checks syntax, runs regressions and checks bundle size. Rebuild after changing shared source. For local development run `npm --prefix worker run dev`. See the [development guide](docs/DEVELOPMENT.en.md) for the architecture, maintenance and regression checklist.
+
+## Disclaimer summary
+
+LingoStack is an independent, unofficial open-source tool for learning, research and integration, with no official affiliation or endorsement from Doubao, Tencent Hy, OpenAI, Cloudflare, magpie or other third parties. Trademarks belong to their respective owners. Interface compatibility does not replace permission to use an upstream API. Follow applicable rules, upstream terms, access permissions and quotas; do not abuse services. Third-party web interfaces may change at any time, with no project SLA. Text submitted for translation is sent upstream. Protect Cookies, anonymous tokens and service keys; avoid submitting sensitive text or credentials. Deployers are responsible for their service's data handling, processors such as Cloudflare and log settings, costs, account limits and operations. Translation can contain errors or omissions, and subtitle alignment is approximate; medical, legal, financial and other consequential content requires human review.
+
+The software is provided “as is” under MIT; warranty and liability limitations apply only to the extent permitted by applicable law and do not remove mandatory rights. Read the [full English disclaimer](DISCLAIMER.en.md) / [中文免责声明](DISCLAIMER.md); these do not replace [LICENSE](LICENSE) or [NOTICE](NOTICE). For security reports, first contact maintainers without sensitive information, confirm a private channel, then share a redacted reproduction; do not publish credentials or sensitive text.
 
 ## Credits and license
 

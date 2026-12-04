@@ -1,6 +1,8 @@
 <div align="center">
 
-# magpie-translate · Cloudflare Worker
+# 译栈 · LingoStack · Cloudflare Worker
+
+*一栈连接，多语相通。*
 
 **把豆包和腾讯 Hy 翻译服务接入 OpenAI Chat Completions。**
 
@@ -10,9 +12,17 @@
 
 ---
 
+## 导航
+
+[功能与选型](#功能与接口) · [部署](#部署) · [更名迁移](#更名与现有部署迁移) · [配置](#配置变量) · [请求](#调用示例) · [限制](#请求限制) · [排障](#错误与重试) · [开发](#开发测试与生成文件) · [免责声明](#免责声明摘要)
+
+完整指南：[API 与配置](../docs/API.md) · [部署与运维](../docs/OPERATIONS.md) · [架构与开发](../docs/DEVELOPMENT.md)。
+
 ## 功能与接口
 
 `worker/` 是本仓库提供的 Cloudflare Worker 部署形态，共享根目录 `src/` 中的翻译内核。它只实现纯文本翻译的 OpenAI `POST /v1/chat/completions`；不实现 Responses 或 Anthropic Messages。
+
+适合需要独立 HTTP 入口的 OpenAI 兼容客户端。若只在 magpie 内使用，优先考虑[根目录插件安装说明](../README.md#magpie-插件)，由宿主管理登录，无需额外部署 Worker。Worker 不等于通用聊天模型，也不代替上游使用许可。
 
 | 路径 | 用途 | 认证 |
 | --- | --- | --- |
@@ -25,7 +35,7 @@ Doubao 模型为 `doubao-ai-translation`、`volcengine-translate`、`microsoft-t
 
 语言映射离线覆盖 Read Frog 的 180 个标签（178 个去重代码）；Hy 目标语言表有 38 个代码。映射覆盖不代表各上游模型对全部语言的可用性或质量保证。
 
-请求只翻译最后一条纯文本 `user` 消息。`system` / `developer` 消息可用于推断目标语言；支持 `target_lang` 或 `x-doubao-target-lang` 指定目标语言。输入分段、换行和 `%%` 分隔符由本地重组。`x-doubao-context-mode` 可选 `default`、`subtitle`、`subtitle-context`；后两种字幕分段和上下文拼接仅作用于 Doubao，Hy 路径不使用该头，也不做 subtitle-context 拼接。`stream: true` 返回兼容 SSE，但需等整段翻译结束后才发送；不提供逐字实时翻译。响应 usage 为 0。
+请求只翻译最后一条纯文本 `user` 消息。`system` / `developer` 消息可用于推断目标语言；支持 `target_lang` 或 `x-doubao-target-lang` 指定目标语言。分段边界与独占行 `%%` 由本地重组；`default` 还在本地保留空白行和行间换行，字幕 cue 内的换行则会发送上游，译文中的保真取决于上游响应。`x-doubao-context-mode` 可选 `default`、`subtitle`、`subtitle-context`；后两种字幕分段和上下文拼接仅作用于 Doubao，Hy 路径不使用该头，也不做 subtitle-context 拼接。`stream: true` 返回兼容 SSE，但需等整段翻译结束后才发送；不提供逐字实时翻译。响应 usage 为 0。
 
 Worker 只校验部分不支持字段；不等同于 magpie 插件较完整的 Chat Completions 字段校验。服务只处理文本，不提供工具、多模态、推理或结构化生成能力。
 
@@ -57,6 +67,19 @@ npm run dev
 
 `DOUBAO_SESSION_ID` 可填 `sessionid` 值、完整 Cookie Header 或浏览器导出的 Cookie JSON；只需 `sessionid` 或 `sessionid_ss`。旧变量 `DOUBAO_COOKIE` 仍作为兼容回退。Cloudflare 配置见 [`wrangler.jsonc`](wrangler.jsonc)；部署凭证请用加密 Secret，不要把密钥写入仓库中的配置文件。
 
+## 更名与现有部署迁移
+
+译栈 · LingoStack 的 Worker 包名为 `lingostack-worker`，[`wrangler.jsonc`](wrangler.jsonc) 的 `name` 为 `lingostack`。此次仅更改品牌、包名、仓库与部署名；Doubao / Hy 的 provider、model ID、`BASE_URL`、环境变量及现有账户 ID 保持不变，无需因品牌更名重建账户。
+
+将本地 Wrangler 的 `name` 改为 `lingostack` 后，下次部署会以该名称定位 Worker。若旧服务使用其他名称，这应视为新部署目标，而不是自动迁移或删除旧服务；启用 `workers.dev` 时，新地址为 `https://lingostack.<subdomain>.workers.dev`。地址规则见 [Cloudflare 官方 workers.dev 文档](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)。
+
+1. 保留旧 Worker 与现有客户端配置，记录旧地址、Secrets 名称、vars、routes、自定义域名和其他绑定；备份配置时勿把明文凭据提交到仓库。
+2. 为新名称单独设置所需 Secrets（如 `API_KEY`、`DOUBAO_SESSION_ID`）和 vars，逐项核对 routes、自定义域名及其他绑定；它们不应被假定会随本地更名自动复制。路由与域名的切换须单独安排。
+3. 先测试新地址的鉴权、`/v1/models`、实际翻译与客户端兼容性，再按计划切换客户端 Base URL 或路由；原有 API 路径、模型 ID 和凭据变量名保持不变。
+4. 切换后观察错误、限流与费用，保留回滚配置和旧服务，确认新服务稳定后再自行决定旧服务的停用时间。
+
+本说明仅记录迁移步骤；修改仓库配置本身不会执行部署、移动线上配置或删除服务。
+
 ## 配置变量
 
 | 变量 | 必需 | 默认值 / 说明 |
@@ -72,6 +95,15 @@ npm run dev
 
 ## 调用示例
 
+设置 `WORKER_URL` 为部署输出中的源地址（如 `https://lingostack.<subdomain>.workers.dev`，不含 `/v1`），将客户端 Key 保存在受保护环境变量 `API_KEY` 中。先检查进程与模型列表，再发起实际翻译；前两项成功不等于上游翻译可用：
+
+```sh
+curl "$WORKER_URL/health"
+curl "$WORKER_URL/v1/models" -H "Authorization: Bearer $API_KEY"
+```
+
+### Hy 纯文本
+
 ```sh
 curl "$WORKER_URL/v1/chat/completions" \
   -H "Authorization: Bearer $API_KEY" \
@@ -80,6 +112,20 @@ curl "$WORKER_URL/v1/chat/completions" \
 ```
 
 把模型改成 `doubao-ai-translation` 即可使用 Doubao（需要配置 Cookie）。通用 OpenAI 客户端可将 Base URL 设为 `https://<worker-host>/v1`，API Key 填 `API_KEY`。
+
+### Doubao 字幕与兼容 SSE
+
+```sh
+curl -N "$WORKER_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H 'Content-Type: application/json' \
+  -H 'x-doubao-context-mode: subtitle' \
+  -d '{"model":"doubao-ai-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello.\n%%\nHow are you?"}],"stream":true,"stream_options":{"include_usage":true}}'
+```
+
+`%%` 独占一行；`subtitle` 把包含 cue 内换行和空行的正文交给上游，不保证译文逐行原样保留；`subtitle-context` 另做 Doubao 句子拼接与近似回填。Hy 忽略该模式头，只做非空行翻译。JSON 译文位于 `choices[0].message.content`；SSE 在翻译就绪后发送，结束标志为 `data: [DONE]`，usage 为兼容用的 0。
+
+目标语言在有效设置下按正文 `target_lang` → `x-doubao-target-lang` → user 首行翻译指令 → `system` / `developer` 提示 → 对应供应商默认值选择。请显式传语言码，避免依赖模糊提示；不要发送空字符串来选择默认值。Hy 区分粤语 `yue` 与繁体 `zh-TR`。完整字段、语言规则与外壳差异见 [API 指南](../docs/API.md)。
 
 ## 请求限制
 
@@ -95,7 +141,7 @@ curl "$WORKER_URL/v1/chat/completions" \
 | 上游单次响应原始字节 | 512 KiB | 512 KiB |
 | 最终译文 UTF-8 字节 | 256 KiB | 256 KiB |
 
-超出请求、正文、单元或批次限制时以 `413 request_too_large` 返回。Hy 上游每次只接收一个翻译单元；字幕模式的 `%%` 与空行会由本地代码保留，Hy 不会把相邻字幕句子拼接后送往上游。Doubao `subtitle-context` 的拼接收束阈值是 800 字符。
+超出请求、正文、单元或批次限制时以 `413 request_too_large` 返回。Hy 上游每次只接收一个非空行单元；Hy 的 `%%` 与空白行会由本地代码保留，不会把相邻字幕句子拼接后送往上游。Doubao 字幕模式中仅 cue 边界留在本地，cue 内换行、空行会发送上游。Doubao `subtitle-context` 的拼接收束阈值是 800 字符。
 
 Worker 的单次翻译调用期限为 45 秒、整次翻译期限为 90 秒；Hy 匿名登录另有 10 秒期限。Doubao 批次并发由环境变量设置，Hy 翻译单元并发固定为 4。`/health` 只检查 Worker 进程，不验证这些上游服务可用性。
 
@@ -104,6 +150,25 @@ Worker 的单次翻译调用期限为 45 秒、整次翻译期限为 90 秒；Hy
 错误采用 OpenAI 风格 JSON 信封，包含 `error.code`；Worker 响应附带 `x-request-id`。常见状态码：`400` 请求、语言或功能不受支持；`401` API Key 错误；`404` 未知路径/模型；`405` 方法不支持；`413` 请求超限；`429` 上游限流；`499` 请求取消；`502` 上游错误；`503` Worker 配置错误；`504` 请求超时。
 
 网络失败与上游 5xx 最多重试一次。Hy 遇到 401/403 时会重新匿名登录并重试一次；429 不重试。Worker 会在 API 响应中提供 CORS 头，预检允许 `authorization`、`content-type`、`x-api-key`、`x-doubao-target-lang`、`x-doubao-scene`、`x-doubao-context-mode`，并暴露 `retry-after` 与 `x-request-id`。
+
+| 现象 | 优先检查 |
+| --- | --- |
+| `401` | `Authorization: Bearer` 或 `x-api-key` 与当前 Worker 的 `API_KEY` 是否一致；它不是上游 Cookie |
+| `503 configuration_error` | 当前部署名的 Key 是否满足格式；使用 Doubao 时 Cookie 是否存在；新部署不自动复制旧 Secret |
+| `400` / `404` / `405` | Chat Completions 路径、POST 方法、模型与目标语言；客户端 Base URL 只保留一层 `/v1` |
+| `413` | 同时检查请求字节、总字符、单元和批次表；按限额拆分后再提交 |
+| `429` / `502` / `504` | 降低并发/频率，检查上游状态及 Cookie；避免无限重试，保留脱敏 `error.code`、`x-request-id` |
+| `/health` 成功但译文失败 | 健康检查不验证上游；分别用 Hy 与已配置 Cookie 的 Doubao 发无敏感信息的短文本测试 |
+| SSE 首段等待较长 / `499` | SSE 需等翻译完成；检查客户端超时与取消，不将其当作实时流 |
+
+### 上线与隐私检查
+
+- 用 Secret 保存 `API_KEY` / Cookie，勿提交 `.dev.vars`、导出凭据或敏感原文；Key 不放 URL。
+- 限制使用者、频率和额度，监控 Cloudflare 与上游费用；CORS 不是访问控制。
+- 正文会发送至上游。核查客户端、代理、Cloudflare、上游的数据处理与日志策略，按需脱敏并设置保留期。
+- 更名时保留旧服务与回滚配置，分别验证新名的 Secret、vars、routes、自定义域名，再切换流量。
+
+完整上线、迁移与排障流程见[运维指南](../docs/OPERATIONS.md)。
 
 ## 开发、测试与生成文件
 
@@ -120,7 +185,13 @@ npm test
 npm run check
 ```
 
-`worker/worker.js` 是生成产物：`worker/scripts/build.mjs` 从 `worker/src/worker-entry.mjs` 与根目录共享 `src/` 打包成单文件 ES module。不要手工编辑生成文件；修改任一共享源码后重新构建。`npm run build` 会生成文件、执行 Node 语法检查、运行 `test-hardening.mjs` 回归测试，并检查 Worker 包大小；`npm run check` 不写文件，只验证生成产物与当前源码一致。`npm run dev` 启动 Wrangler 本地开发服务。
+`worker/worker.js` 是生成产物：`worker/scripts/build.mjs` 从 `worker/src/worker-entry.mjs` 与根目录共享 `src/` 打包成单文件 ES module。不要手工编辑生成文件；修改任一共享源码后重新构建。`npm run build` 会生成文件、执行 Node 语法检查、运行 `test-hardening.mjs` 回归测试，并检查 Worker 包大小；`npm run check` 不写文件，只验证生成产物与当前源码一致。`npm run dev` 启动 Wrangler 本地开发服务。目录分工与维护检查见[开发指南](../docs/DEVELOPMENT.md)。
+
+## 免责声明摘要
+
+译栈是独立开源、非官方的学习、研究与集成工具；第三方名称与商标不代表隶属、官方支持或背书，接口兼容也不替代上游 API 使用授权。请遵守适用规则、上游条款、访问权限与配额，勿滥用服务。第三方网页接口可能随时变化，本项目无可用性或 SLA 承诺。待翻译正文会发往所选上游；部署者须自行管理 Cloudflare 等处理方、访问权限、数据处理与日志保留，并保护 Cookie、匿名 token 和服务密钥，勿提交凭据或敏感文本。费用、账号限流和部署运营由部署者负责。译文可能错漏、字幕对齐近似，重要或专业用途须人工复核。
+
+MIT 的“按现状”担保与责任限制仅在适用法律允许范围内适用，不排除强制性权利，也不替代 [LICENSE](../LICENSE) 与 [NOTICE](../NOTICE)。部署前请阅读[完整中文免责声明](../DISCLAIMER.md) / [English disclaimer](../DISCLAIMER.en.md)。报告安全问题时，先以不含敏感信息的方式联系维护者，确认私密渠道后再提供脱敏复现材料。
 
 ## 致谢与许可
 

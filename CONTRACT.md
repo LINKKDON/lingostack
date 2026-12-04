@@ -1,4 +1,6 @@
-# 开发契约
+# 译栈 · LingoStack 开发契约
+
+使用与部署边界见[免责声明](DISCLAIMER.md) / [Disclaimer](DISCLAIMER.en.md)；许可与来源署名以 [LICENSE](LICENSE) 和 [NOTICE](NOTICE) 为准。
 
 本文件记录共享内核、magpie 插件与 Worker 的行为约束。具体导出签名以源码为准；修改行为时同时更新测试与用户文档。历史审查见提交记录，避免把旧实现描述当成永久规则。
 

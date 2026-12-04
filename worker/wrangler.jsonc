@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "doubao-translate",
+  "name": "lingostack",
   "main": "worker.js",
   "build": {
     "command": "npm run build",
@@ -9,8 +9,9 @@
   "compatibility_date": "2026-10-06",
   "workers_dev": true,
   "minify": true,
-  // API_KEY 与 DOUBAO_SESSION_ID 由 Cloudflare 面板「运行时变量和密钥」以明文变量维护。
-  // keep_vars 让 wrangler deploy 保留面板上的明文/JSON 变量，避免被覆盖或删除。 
+  // API_KEY and DOUBAO_SESSION_ID (Doubao only) belong in Worker Secrets.
+  // keep_vars preserves dashboard plain/JSON variables, not migration between Workers.
+  // Renaming from doubao-translate targets a different Worker; reconfigure Secrets/routes before switching clients.
   "keep_vars": true,
   "vars": {
     "DOUBAO_DEFAULT_TARGET_LANG": "zh",

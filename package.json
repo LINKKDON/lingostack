@@ -1,18 +1,19 @@
 {
-  "name": "magpie-translate",
+  "name": "lingostack",
   "version": "0.8.0",
-  "description": "Doubao and anonymous Tencent Hy translation for magpie and Cloudflare Workers, sharing an OpenAI Chat Completions interface and server-preserved text separators.",
+  "description": "LingoStack: a shared Doubao and Tencent Hy translation core for magpie plugins and Cloudflare Workers, with OpenAI Chat Completions and server-preserved text separators.",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LINKKDON/magpie-translate.git"
+    "url": "git+https://github.com/LINKKDON/lingostack.git"
   },
   "bugs": {
-    "url": "https://github.com/LINKKDON/magpie-translate/issues"
+    "url": "https://github.com/LINKKDON/lingostack/issues"
   },
-  "homepage": "https://github.com/LINKKDON/magpie-translate#readme",
+  "homepage": "https://github.com/LINKKDON/lingostack#readme",
   "keywords": [
+    "lingostack",
     "magpie",
     "magpie-plugin",
     "translation",
@@ -34,6 +35,11 @@
     "README.md",
     "README.en.md",
     "CHANGELOG.md",
+    "DISCLAIMER.md",
+    "DISCLAIMER.en.md",
+    "CONTRACT.md",
+    "docs",
+    "worker",
     "LICENSE",
     "assets",
     "NOTICE"
@@ -47,11 +53,11 @@
     "test:worker": "npm --prefix worker test"
   },
   "magpie": {
-    "name": "豆包 / 腾讯 Hy 翻译（magpie-translate）",
-    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMjgiIGhlaWdodD0iMTI4IiB2aWV3Qm94PSIwIDAgMTI4IDEyOCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJEb3ViYW8gVHJhbnNsYXRpb24iPgogIDxkZWZzPgogICAgPGxpbmVhckdyYWRpZW50IGlkPSJiZyIgeDE9IjAiIHkxPSIwIiB4Mj0iMSIgeTI9IjEiPgogICAgICA8c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiMxYjJhNGEiLz4KICAgICAgPHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMGQxNTI2Ii8+CiAgICA8L2xpbmVhckdyYWRpZW50PgogIDwvZGVmcz4KICA8cmVjdCB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCIgcng9IjI4IiBmaWxsPSJ1cmwoI2JnKSIvPgogIDxwYXRoIGQ9Ik0zNCA0MGgzME00OSA0MHY2IiBzdHJva2U9IiM1ZWUxYjAiIHN0cm9rZS13aWR0aD0iNiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBmaWxsPSJub25lIi8+CiAgPHBhdGggZD0iTTQwIDUyYzYgMTAgMTQgMTUgMjIgMTdNNjIgNTJjLTUgMTEtMTQgMTctMjQgMTkiIHN0cm9rZT0iIzVlZTFiMCIgc3Ryb2tlLXdpZHRoPSI1IiBzdHJva2UtbGluZWNhcD0icm91bmQiIGZpbGw9Im5vbmUiLz4KICA8cGF0aCBkPSJNNjQgNzhoMzBNNzkgNzhsLTcgMjJNNzkgNzhsNyAyMiIgc3Ryb2tlPSIjN2RiNGZmIiBzdHJva2Utd2lkdGg9IjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgZmlsbD0ibm9uZSIvPgogIDxjaXJjbGUgY3g9IjEwMCIgY3k9IjM0IiByPSI3IiBmaWxsPSIjNWVlMWIwIi8+Cjwvc3ZnPgo=",
+    "name": "译栈 · LingoStack",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMjgiIGhlaWdodD0iMTI4IiB2aWV3Qm94PSIwIDAgMTI4IDEyOCIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJMaW5nb1N0YWNrIj4KICA8ZGVmcz4KICAgIDxsaW5lYXJHcmFkaWVudCBpZD0iYmciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj4KICAgICAgPHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjMWIyYTRhIi8+CiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzBkMTUyNiIvPgogICAgPC9saW5lYXJHcmFkaWVudD4KICA8L2RlZnM+CiAgPHJlY3Qgd2lkdGg9IjEyOCIgaGVpZ2h0PSIxMjgiIHJ4PSIyOCIgZmlsbD0idXJsKCNiZykiLz4KICA8cGF0aCBkPSJNMzQgNDBoMzBNNDkgNDB2NiIgc3Ryb2tlPSIjNWVlMWIwIiBzdHJva2Utd2lkdGg9IjYiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgZmlsbD0ibm9uZSIvPgogIDxwYXRoIGQ9Ik00MCA1MmM2IDEwIDE0IDE1IDIyIDE3TTYyIDUyYy01IDExLTE0IDE3LTI0IDE5IiBzdHJva2U9IiM1ZWUxYjAiIHN0cm9rZS13aWR0aD0iNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBmaWxsPSJub25lIi8+CiAgPHBhdGggZD0iTTY0IDc4aDMwTTc5IDc4bC03IDIyTTc5IDc4bDcgMjIiIHN0cm9rZT0iIzdkYjRmZiIgc3Ryb2tlLXdpZHRoPSI2IiBzdHJva2UtbGluZWNhcD0icm91bmQiIGZpbGw9Im5vbmUiLz4KICA8Y2lyY2xlIGN4PSIxMDAiIGN5PSIzNCIgcj0iNyIgZmlsbD0iIzVlZTFiMCIvPgo8L3N2Zz4K",
     "summary": {
-      "en": "Doubao and anonymous Tencent Hy translation for magpie, with OpenAI Chat Completions and server-preserved %% separators. Doubao covers 180 target-language labels (178 distinct codes).",
-      "zh": "把豆包网页翻译与腾讯混元 Hy（匿名、免账号）接入 magpie：覆盖 180 个目标语言标签（去重为 178 个代码），使用 OpenAI Chat Completions 协议。"
+      "en": "LingoStack connects Doubao and anonymous Tencent Hy translation to magpie through OpenAI Chat Completions, preserving text separators. Doubao covers 180 target-language labels (178 distinct codes).",
+      "zh": "译栈 · LingoStack：把豆包网页翻译与腾讯混元 Hy（匿名、免账号）接入 magpie，使用 OpenAI Chat Completions 并保留文本分隔符；豆包覆盖 180 个目标语言标签（去重为 178 个代码）。"
     },
     "options": {
       "targetLang": "zh",
