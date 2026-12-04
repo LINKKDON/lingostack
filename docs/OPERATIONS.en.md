@@ -59,15 +59,15 @@ curl --fail-with-body "$WORKER_URL/v1/chat/completions" \
 4. Check that a wrong API Key yields `401`; test `stream: true` and `%%` reconstruction as needed. SSE waits for the complete translation, so allow enough client timeout.
 5. Check Base URL, model, timeout and proxy settings in the actual client. A successful curl call does not validate that client's configuration.
 
-## 4. Migrate from previous names
+## 4. Deployment configuration and upgrade cutover
 
-| Object | Current name | Migration point |
+| Object | Configuration | Checks |
 | --- | --- | --- |
-| GitHub repository | `LINKKDON/lingostack` | Update remotes, install sources, badges and your automation links |
-| Plugin package | `lingostack` | Replace/update the old installation; avoid duplicate registration; host settings may use package-specific keys |
-| Worker package | `lingostack-worker` | A local package rename is not a live service migration |
-| Wrangler target | `lingostack` | Targets the new name; the old `doubao-translate` service is not deleted by editing local configuration |
-| Provider/model IDs and environment names | Unchanged | Branding does not require changing client model IDs or creating new upstream accounts |
+| GitHub repository | `LINKKDON/lingostack` | Point remotes, installation sources and your automation links to this repository |
+| Plugin package | `lingostack` | Avoid enabling duplicate installations; back up host settings before upgrading |
+| Worker package | `lingostack-worker` | A local package name does not mean a live service has been deployed |
+| Wrangler target | `lingostack` | Verify name, account and environment; configuration from other targets is not copied automatically |
+| Doubao / Hy primary models | `doubao-translation` / `hy-translation` | Select client models from the catalogue; configure providers, environment names and upstream accounts separately |
 
 ```sh
 git remote set-url origin https://github.com/LINKKDON/lingostack.git
@@ -79,7 +79,7 @@ git remote set-url origin https://github.com/LINKKDON/lingostack.git
 - Configure Secrets/vars on the new target and test its new address first. `wrangler secret put` and `deploy` target the selected name/environment; verify configuration and account before running them.
 - Switch routes and custom domains separately; do not assume a hostname can bind to both targets at once. Keep a rollback target and configuration for the old service.
 - Verify authentication, catalogue, translation, SSE, errors and client settings before switching traffic. Observe limits and costs before retiring the old service.
-- The plugin does not guarantee automatic credential/settings migration across package names. Reconfigure or sign in again where needed; no new upstream account is required just for branding.
+- After a plugin upgrade, verify model selection, credentials and options in the host. Reconfigure or sign in again where needed; software upgrades do not require recreating upstream accounts.
 
 ## 5. Troubleshooting
 

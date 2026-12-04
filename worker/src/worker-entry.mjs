@@ -83,7 +83,8 @@ function resolveModelId(raw) {
     : requested.slice(requested.lastIndexOf("/") + 1);
   const key = name.toLowerCase();
   const canonical =
-    Object.keys(ENGINES).find((id) => id.toLowerCase() === key) ?? MODEL_ALIASES[key];
+    Object.keys(ENGINES).find((id) => id.toLowerCase() === key) ??
+    (Object.hasOwn(MODEL_ALIASES, key) ? MODEL_ALIASES[key] : undefined);
   if (canonical === undefined) {
     fail(`Unsupported model. Use one of: ${Object.keys(ENGINES).join(", ")}.`, "model_not_found", 404);
   }

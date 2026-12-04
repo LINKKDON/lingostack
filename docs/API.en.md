@@ -71,7 +71,7 @@ The Worker rejects only the **presence** of top-level `tools / functions / reaso
 
 | Provider / Worker branch | Canonical model | Compatible input | Default and response |
 | --- | --- | --- | --- |
-| Doubao | `doubao-ai-translation` | Legacy alias `doubao-ai` | Default Doubao engine |
+| Doubao | `doubao-translation` | Compatible aliases `doubao-ai`, `doubao-ai-translation` | Default Doubao engine |
 | Doubao | `volcengine-translate` | Canonical ID | Upstream Volcengine translation branch |
 | Doubao | `microsoft-translator` | Canonical ID | Upstream Microsoft translation branch |
 | Hy | `hy-translation` | Legacy alias `hy` | Default in the Hy plugin; Worker needs a Hy ID to select its Hy branch |
@@ -109,7 +109,7 @@ At the **absolute beginning** of the user content, the parser recognizes prefixe
 
 ```json
 {
-  "model": "doubao-ai-translation",
+  "model": "doubao-translation",
   "messages": [{"role": "user", "content": "Translate into Chinese:\nHello, world!"}]
 }
 ```
@@ -224,7 +224,7 @@ Example non-streaming response:
   "id": "chatcmpl_example",
   "object": "chat.completion",
   "created": 1700000000,
-  "model": "doubao-ai-translation",
+  "model": "doubao-translation",
   "choices": [{"index": 0, "message": {"role": "assistant", "content": "你好，世界！"}, "finish_reason": "stop"}],
   "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 }
@@ -293,7 +293,7 @@ These illustrate Worker clients only. The domain and Key are placeholders; plugi
 curl -sS 'https://lingostack.example.com/v1/chat/completions' \
   -H "Authorization: Bearer ${LINGOSTACK_API_KEY}" \
   -H 'Content-Type: application/json' \
-  --data-raw '{"model":"doubao-ai-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello, world!"}]}'
+  --data-raw '{"model":"doubao-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello, world!"}]}'
 ```
 
 ### Hy: legacy alias with Cantonese preserved
@@ -314,7 +314,7 @@ curl -sS 'https://lingostack.example.com/v1/chat/completions' \
   -H 'x-doubao-target-lang: ja' \
   -H 'x-doubao-context-mode: subtitle' \
   -H 'x-doubao-scene: 2' \
-  --data-raw '{"model":"doubao-ai-translation","messages":[{"role":"user","content":"First cue.\nSecond line in the same cue.\n%%\nNext cue."}]}'
+  --data-raw '{"model":"doubao-translation","messages":[{"role":"user","content":"First cue.\nSecond line in the same cue.\n%%\nNext cue."}]}'
 ```
 
 ### SSE: buffered full translation with a zero-usage frame

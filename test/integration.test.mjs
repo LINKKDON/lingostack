@@ -99,7 +99,7 @@ async function call(auth, path, body, headers = {}) {
 
 /** The chat-completions body Read Frog actually sends. */
 const chat = (content, extra = {}) => ({
-  model: "doubao-ai-translation",
+  model: "doubao-translation",
   messages: [{ role: "user", content }],
   ...extra,
 });
@@ -125,7 +125,7 @@ test("180 Read Frog language names never 400 and always reach a known tag", asyn
     for (const [code, name] of pairs) {
       const before = calls.length;
       const response = await call(auth, "/v1/chat/completions", {
-        model: "doubao-ai-translation",
+        model: "doubao-translation",
         messages: [
           {
             role: "system",
@@ -288,7 +288,7 @@ test("the chat endpoint answers 200 with the right shape", async () => {
 
 test("model ids map to translate_service, unknown models are 404", async () => {
   const engines = [
-    ["doubao-ai-translation", "1"],
+    ["doubao-translation", "1"],
     ["volcengine-translate", "0"],
     ["microsoft-translator", "3"],
   ];
@@ -307,6 +307,37 @@ test("model ids map to translate_service, unknown models are 404", async () => {
     const missing = await call(auth, "/v1/chat/completions", chat("Hi", { model: "nope" }));
     assert.equal(missing.status, 404);
     assert.equal(missing.json.error.code, "model_not_found");
+  });
+});
+
+test("canonical Doubao IDs are advertised while legacy inputs preserve plugin response semantics", async () => {
+  const { stub, calls } = recordingStub();
+  await withFetch(stub, async () => {
+    const { inst, auth } = await makePlugin();
+    const config = {};
+    await inst.config(config);
+    const models = await inst.provider.models(config.provider["doubao-translation"]);
+    const ids = Object.keys(models);
+    assert.ok(ids.includes("doubao-translation"));
+    assert.ok(!ids.includes("doubao-ai-translation"));
+    for (const model of ["doubao-translation", "DOUBAO-TRANSLATION", "doubao-translation/doubao-translation", "doubao-ai-translation", "doubao-ai"]) {
+      for (const stream of [false, true]) {
+        const response = await call(auth, "/v1/chat/completions", chat("Hi", { model, stream }));
+        assert.equal(response.status, 200, model);
+        assert.equal(calls.at(-1).body.translate_service, "1", model);
+        if (stream) {
+          const chunks = response.text.split("\n").filter((line) => line.startsWith("data: {")).map((line) => JSON.parse(line.slice(6)));
+          assert.ok(chunks.length > 0);
+          assert.ok(chunks.every((chunk) => chunk.model === model), model);
+        } else assert.equal(response.json.model, model);
+      }
+    }
+    const defaults = chat("Hi");
+    delete defaults.model;
+    const response = await call(auth, "/v1/chat/completions", defaults);
+    assert.equal(response.status, 200);
+    assert.equal(calls.at(-1).body.translate_service, "1");
+    assert.equal(response.json.model, null);
   });
 });
 
@@ -366,7 +397,7 @@ test("x-doubao-target-lang wins over the system context", async () => {
       auth,
       "/v1/chat/completions",
       {
-        model: "doubao-ai-translation",
+        model: "doubao-translation",
         messages: [
           {
             role: "system",
@@ -484,7 +515,7 @@ test("config() registers the provider and provider.id is the provider name", asy
   assert.equal(provider.api, BASE_URL);
   assert.deepEqual(
     Object.keys(provider.models).sort(),
-    ["doubao-ai-translation", "microsoft-translator", "volcengine-translate"],
+    ["doubao-translation", "microsoft-translator", "volcengine-translate"],
   );
   assert.equal(Object.keys(provider.models).length, 3);
   assert.equal(inst.provider.id, "doubao-translation");
@@ -663,7 +694,7 @@ test("a bad targetLang option surfaces at request time, not as a silent default"
   const response = await withFetch(stub, () =>
     auth.fetch(`${BASE_URL}/chat/completions`, {
       method: "POST",
-      body: JSON.stringify({ model: "doubao-ai-translation", messages: [{ role: "user", content: "你好" }] }),
+      body: JSON.stringify({ model: "doubao-translation", messages: [{ role: "user", content: "你好" }] }),
     }),
   );
   assert.equal(response.status, 400);

@@ -50,13 +50,13 @@
 
 分发或修改软件时，应继续遵守 LICENSE 的版权和许可通知保留要求，并保留 NOTICE 中适用的来源署名与通知。品牌或仓库更名不改变原始版权、上游项目名称或许可归属；本文不替换这些文件，也不将项目贡献者的权利扩大至第三方服务或内容。
 
-## 8. 更名与现有配置
+## 8. 部署与现有配置
 
-「译栈 · LingoStack」的仓库为 `LINKKDON/lingostack`，插件安装源为 `github:LINKKDON/lingostack`，根包为 `lingostack`，Worker 包为 `lingostack-worker`，Wrangler 部署名为 `lingostack`。此次变更仅涉及品牌、包名、仓库与部署名；Doubao / Hy 的 provider、model ID、`BASE_URL`、环境变量和现有账户 ID 保持不变，无需因品牌更名重建账户。
+「译栈 · LingoStack」的仓库为 `LINKKDON/lingostack`，插件安装源为 `github:LINKKDON/lingostack`，根包为 `lingostack`，Worker 包为 `lingostack-worker`，Wrangler 部署名为 `lingostack`。部署前请核对模型目录、接口地址、环境变量与所选上游账户。
 
-原插件安装项 `github:LINKKDON/magpie-translate` 应在宿主中更新或替换为新源，避免同时启用旧、新两份包造成重复注册。provider / model ID 保持不变，不代表宿主必定自动迁移以包名保存的凭据或设置；请核对配置，必要时重新设置或登录，无需重建上游账户。
+宿主负责插件凭据与设置的存储。升级后请核对模型选择和已保存的配置，避免重复启用多份插件；必要时重新配置或登录，无需因软件升级重建上游账户。
 
-Wrangler 名称变化会影响部署目标与 `workers.dev` 地址；它不自动迁移 Secrets、vars、路由或自定义域名，也不自动删除旧 Worker。迁移前保留旧服务，核对并单独配置新目标，测试后再切换客户端。详细步骤见 [Worker 迁移说明](worker/README.md#更名与现有部署迁移)。本文与仓库更名本身均不执行线上部署。
+Wrangler 名称决定部署目标与 `workers.dev` 地址；修改本地配置不自动复制 Secrets、vars、路由或自定义域名，也不自动删除其他 Worker。变更部署目标前保留现有服务，核对并单独配置目标，测试后再切换客户端。详细步骤见 [Worker 部署配置与升级切流](worker/README.md#部署配置与升级切流)。本文与本地配置编辑均不执行线上部署。
 
 ## 9. 安全问题报告
 

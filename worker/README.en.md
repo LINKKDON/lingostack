@@ -1,6 +1,6 @@
 <div align="center">
 
-# LingoStack · 译栈 · Cloudflare Worker
+# 译栈 · LingoStack · Cloudflare Worker
 
 *One stack, languages connected.*
 
@@ -14,7 +14,7 @@
 
 ## Navigation
 
-[Features and choices](#features-and-endpoints) · [Deploy](#deploy) · [Rename migration](#renaming-and-migrating-existing-deployments) · [Configuration](#configuration-variables) · [Requests](#example-request) · [Limits](#request-limits) · [Troubleshooting](#errors-and-retries) · [Development](#development-tests-and-generated-bundle) · [Disclaimer](#disclaimer-summary)
+[Features and choices](#features-and-endpoints) · [Deploy](#deploy) · [Configuration and upgrades](#deployment-configuration-and-upgrade-cutover) · [Configuration](#configuration-variables) · [Requests](#example-request) · [Limits](#request-limits) · [Troubleshooting](#errors-and-retries) · [Development](#development-tests-and-generated-bundle) · [Disclaimer](#disclaimer-summary)
 
 Full guides: [API and configuration](../docs/API.en.md) · [Deployment and operations](../docs/OPERATIONS.en.md) · [Architecture and development](../docs/DEVELOPMENT.en.md).
 
@@ -31,7 +31,7 @@ Use this form when an OpenAI-compatible client needs a separate HTTP endpoint. F
 | `POST /v1/chat/completions` | JSON or compatibility SSE translation | API Key required |
 | `OPTIONS` | CORS preflight | None |
 
-Doubao models are `doubao-ai-translation`, `volcengine-translate` and `microsoft-translator`; the default is `doubao-ai-translation`, and `doubao-ai` remains an alias. The Hy model is `hy-translation`; the legacy name `hy` is accepted. Hy uses an anonymous device identity, not a user account. A Doubao Cookie is unnecessary for a Hy-only deployment.
+Doubao models are `doubao-translation`, `volcengine-translate` and `microsoft-translator`; the default is **Doubao Translation** (`doubao-translation`), and `doubao-ai` remains an alias. The Hy model is `hy-translation`; the legacy name `hy` is accepted. Hy uses an anonymous device identity, not a user account. A Doubao Cookie is unnecessary for a Hy-only deployment.
 
 Offline language mappings cover 180 Read Frog labels (178 distinct codes); Hy has a table of 38 target-language codes. Mapping coverage is not a guarantee of upstream availability or quality for every language.
 
@@ -67,18 +67,18 @@ npm run dev
 
 `DOUBAO_SESSION_ID` accepts a `sessionid` value, full Cookie header or browser-exported Cookie JSON; only `sessionid` or `sessionid_ss` is needed. The legacy `DOUBAO_COOKIE` variable remains a fallback. See [`wrangler.jsonc`](wrangler.jsonc) for Cloudflare configuration. Store deployment credentials as encrypted secrets, not in checked-in configuration files.
 
-## Renaming and migrating existing deployments
+## Deployment configuration and upgrade cutover
 
-The LingoStack · 译栈 Worker package is `lingostack-worker`, and `name` in [`wrangler.jsonc`](wrangler.jsonc) is `lingostack`. Only the brand, package, repository and deployment names change; Doubao / Hy provider and model IDs, `BASE_URL`, environment variables and existing account IDs remain unchanged. Rebranding does not require recreating accounts.
+The 译栈 · LingoStack Worker package is `lingostack-worker`, and `name` in [`wrangler.jsonc`](wrangler.jsonc) is `lingostack`. Wrangler uses the configured `name` to locate the deployment target. Before upgrading an existing service, confirm that this value matches the intended Worker.
 
-After changing the local Wrangler `name` to `lingostack`, the next deployment targets that Worker name. If an existing service has a different name, treat this as a new deployment target, not an automatic migration or deletion of the old service. With `workers.dev` enabled, the new URL is `https://lingostack.<subdomain>.workers.dev`. See the [official Cloudflare workers.dev documentation](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) for URL rules.
+If the configured `name` differs from the existing service, treat it as a separate deployment target, not an automatic configuration copy or deletion of the existing service. With `workers.dev` enabled, the URL for `lingostack` is `https://lingostack.<subdomain>.workers.dev`. See the [official Cloudflare workers.dev documentation](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) for URL rules.
 
-1. Keep the old Worker and client configuration. Record its URL, Secret names, vars, routes, custom domains and other bindings; do not commit plaintext credentials when backing up configuration.
-2. Set required Secrets (such as `API_KEY` and `DOUBAO_SESSION_ID`) and vars separately for the new name, and verify routes, custom domains and other bindings individually. Do not assume that a local rename copies them automatically. Plan route and domain cutovers separately.
-3. Test authentication, `/v1/models`, actual translation and client compatibility on the new URL before switching client Base URLs or routes. Existing API paths, model IDs and credential variable names remain unchanged.
-4. Monitor errors, rate limits and costs after cutover. Retain rollback settings and the old service; decide when to retire it only after verifying that the new service is stable.
+1. Keep the existing Worker and client configuration. Record the current URL, Secret names, vars, routes, custom domains and other bindings; do not commit plaintext credentials when backing up configuration.
+2. Set required Secrets (such as `API_KEY` and `DOUBAO_SESSION_ID`) and vars separately for a separate deployment target, and verify routes, custom domains and other bindings individually. Changing the local `name` does not copy Secrets or other live settings. Plan route and domain cutovers separately.
+3. Test authentication, `/v1/models`, actual translation and client compatibility on the target URL before switching client Base URLs or routes, and verify the model IDs and credential variables used by clients.
+4. Monitor errors, rate limits and costs after cutover. Retain rollback settings and the original service; decide when to retire it only after verifying that the target service is stable.
 
-These are migration instructions only; changing repository configuration itself does not deploy, move live settings or delete services.
+Changing repository configuration itself does not deploy, move live settings or delete services.
 
 ## Configuration variables
 
@@ -111,7 +111,7 @@ curl "$WORKER_URL/v1/chat/completions" \
   -d '{"model":"hy-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello world."}],"stream":false}'
 ```
 
-Set the model to `doubao-ai-translation` to use Doubao (a configured Cookie is required). In an OpenAI-compatible client, use `https://<worker-host>/v1` as the Base URL and the value of `API_KEY` as the client key.
+Set the model to `doubao-translation` to use Doubao (a configured Cookie is required). In an OpenAI-compatible client, use `https://<worker-host>/v1` as the Base URL and the value of `API_KEY` as the client key.
 
 ### Doubao subtitles and compatibility SSE
 
@@ -120,7 +120,7 @@ curl -N "$WORKER_URL/v1/chat/completions" \
   -H "Authorization: Bearer $API_KEY" \
   -H 'Content-Type: application/json' \
   -H 'x-doubao-context-mode: subtitle' \
-  -d '{"model":"doubao-ai-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello.\n%%\nHow are you?"}],"stream":true,"stream_options":{"include_usage":true}}'
+  -d '{"model":"doubao-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello.\n%%\nHow are you?"}],"stream":true,"stream_options":{"include_usage":true}}'
 ```
 
 `%%` occupies its own line. `subtitle` sends in-cue line breaks and blank lines with the text upstream, without guaranteeing verbatim line preservation in the translation; `subtitle-context` additionally stitches Doubao sentences and approximately redistributes the result. Hy ignores the mode header and translates nonempty lines. JSON text is in `choices[0].message.content`. SSE is sent only after translation is ready, ends with `data: [DONE]`, and reports compatibility usage of zero.
@@ -166,7 +166,7 @@ Network failures and upstream 5xx responses are retried at most once. On Hy 401/
 - Store `API_KEY` / Cookies as Secrets. Never commit `.dev.vars`, exported credentials or sensitive source text; keep keys out of URLs.
 - Restrict users, frequency and quotas; monitor Cloudflare and upstream costs. CORS is not access control.
 - Text is sent upstream. Review data handling and logging across clients, proxies, Cloudflare and upstreams; redact and configure retention as needed.
-- When renaming, retain the old service and rollback settings. Verify Secrets, vars, routes and custom domains for the new name before traffic cutover.
+- For upgrade cutovers, retain the existing service and rollback settings. Verify Secrets, vars, routes and custom domains for the target Worker before switching traffic.
 
 See the [operations guide](../docs/OPERATIONS.en.md) for full launch, migration and troubleshooting procedures.
 

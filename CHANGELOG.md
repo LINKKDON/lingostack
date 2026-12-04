@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Doubao 主模型统一使用 `doubao-translation`（显示名 `Doubao Translation`），与 `hy-translation` 风格一致；默认值、模型目录和示例同步，旧 `doubao-ai-translation` / `doubao-ai` 仅作兼容输入。
+- 四份 README 直接使用「译栈 · LingoStack」介绍项目，移除品牌变更历史；部署说明改为日常配置与升级切流，并同步指南和免责声明链接。
+- Worker 模型别名仅接受自有属性，`__proto__` / `constructor` 等非法模型返回 404，且不请求上游。
+
 - 项目更名为「译栈 · LingoStack」，仓库与插件安装地址迁至 `LINKKDON/lingostack`；根包为 `lingostack`，Worker 包为 `lingostack-worker`，Wrangler 部署名为 `lingostack`。保留供应商、模型、账户标识和环境变量兼容性。
 - 新增中英文完整免责声明与 README 摘要，补充凭据与数据处理、上游变化、翻译复核、费用和责任边界；记录 Worker 更名后的独立迁移与客户端切换步骤。
 - 整体完善项目文档：四份 README 增加选型、导航、请求示例与排障；新增中英 API/配置参考、架构开发指南和部署运维指南，补充本地链接/锚点及 JSON 示例校验，将旧评审标为历史快照。

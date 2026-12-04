@@ -98,6 +98,16 @@ test("model names and provider attribution stay consistent", () => {
   }
 });
 
+test("READMEs present the current project identity and canonical model without rebranding history", () => {
+  assert.equal(DOUBAO_MODELS[0].id, "doubao-translation");
+  assert.equal(DOUBAO_MODELS[0].name, "Doubao Translation");
+  for (const [name, document] of Object.entries(docs)) {
+    assert.doesNotMatch(document, /新品牌|品牌更名|更名|改名|rebrand|renam(?:e|ing)|new brand|github:LINKKDON\/magpie-translate/i, name);
+    assert.doesNotMatch(document, /doubao-ai-translation|Doubao AI Translation/i, name);
+    assert.ok(document.includes("译栈 · LingoStack"), name);
+  }
+});
+
 test("all documents describe the actual protocol and Hy context behavior", () => {
   for (const [name, document] of Object.entries(docs)) {
     assert.ok(document.includes("/v1/chat/completions"), `${name} must document Chat Completions`);

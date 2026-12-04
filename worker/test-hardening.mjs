@@ -975,9 +975,12 @@ check(
   JSON.stringify(upstreamHeaders),
 );
 
-// --- Models: the three engines, plus the pre-rename alias ---
+// --- Models: canonical IDs and compatible legacy inputs ---
 
 for (const [model, expected] of [
+  ["doubao-translation", "1"],
+  ["DOUBAO-TRANSLATION", "1"],
+  ["doubao-translation/doubao-translation", "1"],
   ["doubao-ai-translation", "1"],
   ["doubao-ai", "1"],
   ["DOUBAO-AI-TRANSLATION", "1"],
@@ -1006,8 +1009,26 @@ for (const [model, expected] of [
     result.json?.model === (model === "volcengine-translate" ||
     model === "microsoft-translator"
       ? model
-      : "doubao-ai-translation"),
+      : "doubao-translation"),
     JSON.stringify({ model: result.json?.model }),
+  );
+}
+
+for (const model of [undefined, "doubao-translation", "doubao-translation/doubao-translation", "doubao-ai-translation", "doubao-ai"]) {
+  let service;
+  globalThis.fetch = async (_url, init) => {
+    service = JSON.parse(init.body).translate_service;
+    return upstream([{ index: 0, res: "T0" }]);
+  };
+  result = await call("hello", {
+    body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content: "hello" }] }),
+  });
+  const chunks = result.text.split("\n").filter((line) => line.startsWith("data: {")).map((line) => JSON.parse(line.slice(6)));
+  check(
+    `stream ${model ?? "(default)"} uses canonical Doubao ID in every chunk`,
+    result.status === 200 && service === "1" && chunks.length > 0 &&
+      chunks.every((chunk) => chunk.model === "doubao-translation") && result.text.includes("data: [DONE]"),
+    JSON.stringify({ status: result.status, service, models: chunks.map((chunk) => chunk.model) }),
   );
 }
 
@@ -1027,13 +1048,31 @@ check(
   JSON.stringify({ status: result.status, body: result.json }),
 );
 
+for (const model of ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty", "__defineGetter__", "CONSTRUCTOR", "doubao-translation/__proto__", "doubao-translation/constructor"]) {
+  for (const stream of [false, true]) {
+    calls = 0;
+    globalThis.fetch = async () => {
+      calls += 1;
+      throw new Error("Unknown model must not reach upstream");
+    };
+    result = await call("hello", {
+      body: JSON.stringify({ model, stream, messages: [{ role: "user", content: "hello" }] }),
+    });
+    check(
+      `prototype-like model ${model} (stream=${stream}) is rejected before upstream`,
+      result.status === 404 && result.json?.error?.code === "model_not_found" && calls === 0,
+      JSON.stringify({ status: result.status, body: result.json, calls }),
+    );
+  }
+}
+
 seen = captureUpstream();
 result = await call("hello", {
   body: JSON.stringify({ messages: [{ role: "user", content: "hello" }] }),
 });
 check(
-  "an omitted model defaults to doubao-ai-translation",
-  result.status === 200 && result.json?.model === "doubao-ai-translation",
+  "an omitted model defaults to doubao-translation",
+  result.status === 200 && result.json?.model === "doubao-translation",
   JSON.stringify({ status: result.status, model: result.json?.model }),
 );
 
@@ -1051,7 +1090,7 @@ check(
     result.json.data.length === 4 &&
     result.json.data.every((entry) => entry.object === "model") &&
     result.json.data.map((entry) => entry.id).join(",") ===
-      "doubao-ai-translation,volcengine-translate,microsoft-translator,hy-translation",
+      "doubao-translation,volcengine-translate,microsoft-translator,hy-translation",
   JSON.stringify({ status: result.status, body: result.json }),
 );
 
@@ -1182,7 +1221,7 @@ check(
 
 function escapedBody(lines) {
   const content = lines.join("\n");
-  return JSON.stringify({ model: "doubao-ai-translation", messages: [{ role: "user", content }] }).replace(
+  return JSON.stringify({ model: "doubao-translation", messages: [{ role: "user", content }] }).replace(
     /[\u0080-\uffff]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
@@ -1209,7 +1248,7 @@ check(
 const exactUnits = Array.from({ length: 199 }, () => "翻".repeat(99));
 exactUnits.push("😀".repeat(50));
 const exactText = exactUnits.join("\n");
-const exact = JSON.stringify({ model: "doubao-ai-translation", messages: [{ role: "user", content: exactText }] })
+const exact = JSON.stringify({ model: "doubao-translation", messages: [{ role: "user", content: exactText }] })
   .replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 calls = 0;
 globalThis.fetch = async (_url, init) => {
@@ -1272,7 +1311,7 @@ for (const model of ["/", "doubao-translation/", "///", "  "]) {
   check(
     `model ${JSON.stringify(model)} is ${isDefault ? "the default engine" : "404 model_not_found"}`,
     isDefault
-      ? result.status === 200 && result.json?.model === "doubao-ai-translation"
+      ? result.status === 200 && result.json?.model === "doubao-translation"
       : result.status === 404 && result.json?.error?.code === "model_not_found" && calls === 0,
     JSON.stringify({ status: result.status, model: result.json?.model, calls }),
   );
@@ -1284,7 +1323,7 @@ for (const model of [1, true, {}, ["doubao-ai"]]) {
   });
   check(
     `a non-string model (${JSON.stringify(model)}) falls back to the default engine`,
-    result.status === 200 && result.json?.model === "doubao-ai-translation",
+    result.status === 200 && result.json?.model === "doubao-translation",
     JSON.stringify({ status: result.status, model: result.json?.model }),
   );
 }

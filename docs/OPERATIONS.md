@@ -59,15 +59,15 @@ curl --fail-with-body "$WORKER_URL/v1/chat/completions" \
 4. 用错误 API Key 验证 `401`；按需要验证 `stream: true` 与 `%%` 回填。SSE 需等待整次翻译完成，客户端超时应留出足够时间。
 5. 最后在真实客户端检查 Base URL、模型、超时和代理链；仅 curl 成功并不代表客户端配置正确。
 
-## 4. 从旧名称迁移
+## 4. 部署配置与升级切流
 
-| 对象 | 现在的名称 | 迁移要点 |
+| 对象 | 配置值 | 核对要点 |
 | --- | --- | --- |
-| GitHub 仓库 | `LINKKDON/lingostack` | 更新 remote、安装源、徽章与自有自动化链接 |
-| 插件包 | `lingostack` | 更新/替换旧安装项，避免旧新包同时注册；宿主配置未必按相同键存储 |
-| Worker 包 | `lingostack-worker` | 本地包名不等于线上服务已迁移 |
-| Wrangler 目标 | `lingostack` | 指向新名称；旧 `doubao-translate` 不会因本地改名自动删除 |
-| provider/model ID、环境变量 | 保持不变 | 不因品牌更新更改客户端模型或重新创建上游账户 |
+| GitHub 仓库 | `LINKKDON/lingostack` | remote、安装源与自有自动化链接指向本仓库 |
+| 插件包 | `lingostack` | 避免重复启用多份安装；升级前备份宿主设置 |
+| Worker 包 | `lingostack-worker` | 本地包名不代表线上服务已经部署 |
+| Wrangler 目标 | `lingostack` | 核对名称、账号与环境；其他目标的配置不会自动复制 |
+| Doubao / Hy 主模型 | `doubao-translation` / `hy-translation` | 客户端按模型目录选择；provider、环境变量与上游账户独立配置 |
 
 ```sh
 git remote set-url origin https://github.com/LINKKDON/lingostack.git
@@ -79,7 +79,7 @@ git remote set-url origin https://github.com/LINKKDON/lingostack.git
 - 为新目标单独配置 Secrets/vars，并先通过新地址测试。`wrangler secret put` 和 `deploy` 均针对所选名称/环境执行；先确认配置与账号。
 - 自定义域名与路由单独切换，不假定同一域名可同时绑定两个目标。切换前保留回滚指向及旧服务所需配置。
 - 验证鉴权、模型目录、实际翻译、SSE、错误与客户端设置后再切流；观察限流和费用后再决定旧服务退役时间。
-- 插件不保证凭据或设置自动跨包名迁移；必要时重新选择配置/登录，不要求重新创建上游账户。
+- 插件升级后核对宿主中的模型选择、凭据与选项；必要时重新配置或登录，上游账户无需因软件升级重新创建。
 
 ## 5. 常见故障定位
 

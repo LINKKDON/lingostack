@@ -49,7 +49,7 @@ export const LIMITS = Object.freeze({
 
 /** The three Doubao engines, in the order they are advertised. */
 export const DOUBAO_MODELS = Object.freeze([
-  { id: "doubao-ai-translation", name: "Doubao AI Translation", engine: "1" },
+  { id: "doubao-translation", name: "Doubao Translation", engine: "1" },
   { id: "volcengine-translate", name: "Volcengine Translate", engine: "0" },
   { id: "microsoft-translator", name: "Microsoft Translator", engine: "3" },
 ]);

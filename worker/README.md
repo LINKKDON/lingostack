@@ -14,7 +14,7 @@
 
 ## 导航
 
-[功能与选型](#功能与接口) · [部署](#部署) · [更名迁移](#更名与现有部署迁移) · [配置](#配置变量) · [请求](#调用示例) · [限制](#请求限制) · [排障](#错误与重试) · [开发](#开发测试与生成文件) · [免责声明](#免责声明摘要)
+[功能与选型](#功能与接口) · [部署](#部署) · [部署配置与升级](#部署配置与升级切流) · [配置](#配置变量) · [请求](#调用示例) · [限制](#请求限制) · [排障](#错误与重试) · [开发](#开发测试与生成文件) · [免责声明](#免责声明摘要)
 
 完整指南：[API 与配置](../docs/API.md) · [部署与运维](../docs/OPERATIONS.md) · [架构与开发](../docs/DEVELOPMENT.md)。
 
@@ -31,7 +31,7 @@
 | `POST /v1/chat/completions` | JSON 或兼容 SSE 翻译 | 需要 Key |
 | `OPTIONS` | CORS 预检 | 无需 Key |
 
-Doubao 模型为 `doubao-ai-translation`、`volcengine-translate`、`microsoft-translator`；默认 `doubao-ai-translation`，`doubao-ai` 是兼容别名。Hy 模型为 `hy-translation`，旧名 `hy` 仍接受。Hy 使用匿名设备身份，无用户账号；仅使用 Hy 时不需要配置豆包 Cookie。
+Doubao 模型为 `doubao-translation`、`volcengine-translate`、`microsoft-translator`；默认模型为 **Doubao Translation**（`doubao-translation`），`doubao-ai` 是兼容别名。Hy 模型为 `hy-translation`，旧名 `hy` 仍接受。Hy 使用匿名设备身份，无用户账号；仅使用 Hy 时不需要配置豆包 Cookie。
 
 语言映射离线覆盖 Read Frog 的 180 个标签（178 个去重代码）；Hy 目标语言表有 38 个代码。映射覆盖不代表各上游模型对全部语言的可用性或质量保证。
 
@@ -67,18 +67,18 @@ npm run dev
 
 `DOUBAO_SESSION_ID` 可填 `sessionid` 值、完整 Cookie Header 或浏览器导出的 Cookie JSON；只需 `sessionid` 或 `sessionid_ss`。旧变量 `DOUBAO_COOKIE` 仍作为兼容回退。Cloudflare 配置见 [`wrangler.jsonc`](wrangler.jsonc)；部署凭证请用加密 Secret，不要把密钥写入仓库中的配置文件。
 
-## 更名与现有部署迁移
+## 部署配置与升级切流
 
-译栈 · LingoStack 的 Worker 包名为 `lingostack-worker`，[`wrangler.jsonc`](wrangler.jsonc) 的 `name` 为 `lingostack`。此次仅更改品牌、包名、仓库与部署名；Doubao / Hy 的 provider、model ID、`BASE_URL`、环境变量及现有账户 ID 保持不变，无需因品牌更名重建账户。
+译栈 · LingoStack 的 Worker 包名为 `lingostack-worker`，[`wrangler.jsonc`](wrangler.jsonc) 的 `name` 为 `lingostack`。Wrangler 使用配置中的 `name` 定位部署目标；升级现有服务前，应先确认该值与预期 Worker 一致。
 
-将本地 Wrangler 的 `name` 改为 `lingostack` 后，下次部署会以该名称定位 Worker。若旧服务使用其他名称，这应视为新部署目标，而不是自动迁移或删除旧服务；启用 `workers.dev` 时，新地址为 `https://lingostack.<subdomain>.workers.dev`。地址规则见 [Cloudflare 官方 workers.dev 文档](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)。
+若配置中的 `name` 与现有服务不同，应将其视为独立部署目标，而不是自动复制配置或删除现有服务。启用 `workers.dev` 时，`lingostack` 的地址为 `https://lingostack.<subdomain>.workers.dev`。地址规则见 [Cloudflare 官方 workers.dev 文档](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)。
 
-1. 保留旧 Worker 与现有客户端配置，记录旧地址、Secrets 名称、vars、routes、自定义域名和其他绑定；备份配置时勿把明文凭据提交到仓库。
-2. 为新名称单独设置所需 Secrets（如 `API_KEY`、`DOUBAO_SESSION_ID`）和 vars，逐项核对 routes、自定义域名及其他绑定；它们不应被假定会随本地更名自动复制。路由与域名的切换须单独安排。
-3. 先测试新地址的鉴权、`/v1/models`、实际翻译与客户端兼容性，再按计划切换客户端 Base URL 或路由；原有 API 路径、模型 ID 和凭据变量名保持不变。
-4. 切换后观察错误、限流与费用，保留回滚配置和旧服务，确认新服务稳定后再自行决定旧服务的停用时间。
+1. 保留现有 Worker 与客户端配置，记录当前地址、Secrets 名称、vars、routes、自定义域名和其他绑定；备份配置时勿把明文凭据提交到仓库。
+2. 为独立部署目标单独设置所需 Secrets（如 `API_KEY`、`DOUBAO_SESSION_ID`）和 vars，逐项核对 routes、自定义域名及其他绑定。修改本地 `name` 不会复制 Secrets 或其他线上配置；路由与域名的切换须单独安排。
+3. 先测试目标地址的鉴权、`/v1/models`、实际翻译与客户端兼容性，再按计划切换客户端 Base URL 或路由，并核对客户端使用的模型 ID 和凭据变量。
+4. 切换后观察错误、限流与费用，保留回滚配置和原服务，确认目标服务稳定后再自行决定原服务的停用时间。
 
-本说明仅记录迁移步骤；修改仓库配置本身不会执行部署、移动线上配置或删除服务。
+修改仓库配置本身不会执行部署、移动线上配置或删除服务。
 
 ## 配置变量
 
@@ -111,7 +111,7 @@ curl "$WORKER_URL/v1/chat/completions" \
   -d '{"model":"hy-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello world."}],"stream":false}'
 ```
 
-把模型改成 `doubao-ai-translation` 即可使用 Doubao（需要配置 Cookie）。通用 OpenAI 客户端可将 Base URL 设为 `https://<worker-host>/v1`，API Key 填 `API_KEY`。
+把模型改成 `doubao-translation` 即可使用 Doubao（需要配置 Cookie）。通用 OpenAI 客户端可将 Base URL 设为 `https://<worker-host>/v1`，API Key 填 `API_KEY`。
 
 ### Doubao 字幕与兼容 SSE
 
@@ -120,7 +120,7 @@ curl -N "$WORKER_URL/v1/chat/completions" \
   -H "Authorization: Bearer $API_KEY" \
   -H 'Content-Type: application/json' \
   -H 'x-doubao-context-mode: subtitle' \
-  -d '{"model":"doubao-ai-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello.\n%%\nHow are you?"}],"stream":true,"stream_options":{"include_usage":true}}'
+  -d '{"model":"doubao-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello.\n%%\nHow are you?"}],"stream":true,"stream_options":{"include_usage":true}}'
 ```
 
 `%%` 独占一行；`subtitle` 把包含 cue 内换行和空行的正文交给上游，不保证译文逐行原样保留；`subtitle-context` 另做 Doubao 句子拼接与近似回填。Hy 忽略该模式头，只做非空行翻译。JSON 译文位于 `choices[0].message.content`；SSE 在翻译就绪后发送，结束标志为 `data: [DONE]`，usage 为兼容用的 0。
@@ -166,7 +166,7 @@ Worker 的单次翻译调用期限为 45 秒、整次翻译期限为 90 秒；Hy
 - 用 Secret 保存 `API_KEY` / Cookie，勿提交 `.dev.vars`、导出凭据或敏感原文；Key 不放 URL。
 - 限制使用者、频率和额度，监控 Cloudflare 与上游费用；CORS 不是访问控制。
 - 正文会发送至上游。核查客户端、代理、Cloudflare、上游的数据处理与日志策略，按需脱敏并设置保留期。
-- 更名时保留旧服务与回滚配置，分别验证新名的 Secret、vars、routes、自定义域名，再切换流量。
+- 升级切流时保留现有服务与回滚配置，分别验证目标 Worker 的 Secrets、vars、routes、自定义域名，再切换流量。
 
 完整上线、迁移与排障流程见[运维指南](../docs/OPERATIONS.md)。
 

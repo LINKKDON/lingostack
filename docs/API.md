@@ -71,7 +71,7 @@ Worker 只在顶层 `tools / functions / reasoning` **出现**时返回 `400 / u
 
 | provider / Worker 分支 | canonical model | 兼容输入 | 缺省与响应 |
 | --- | --- | --- | --- |
-| Doubao | `doubao-ai-translation` | 旧别名 `doubao-ai` | 缺省选此引擎 |
+| Doubao | `doubao-translation` | 兼容别名 `doubao-ai`、`doubao-ai-translation` | 缺省选此引擎 |
 | Doubao | `volcengine-translate` | canonical id | 同上游火山翻译服务分支 |
 | Doubao | `microsoft-translator` | canonical id | 同上游微软翻译服务分支 |
 | Hy | `hy-translation` | 旧别名 `hy` | Hy 插件缺省选此模型；Worker 需要指定 Hy id 才进入 Hy 分支 |
@@ -109,7 +109,7 @@ Doubao ID 匹配不区分大小写，接受 `provider/model` 的最后一个 `/`
 
 ```json
 {
-  "model": "doubao-ai-translation",
+  "model": "doubao-translation",
   "messages": [{"role": "user", "content": "Translate into Chinese:\nHello, world!"}]
 }
 ```
@@ -224,7 +224,7 @@ Doubao 默认对网络失败/HTTP 5xx 共享重试一次（插件可配）；429
   "id": "chatcmpl_example",
   "object": "chat.completion",
   "created": 1700000000,
-  "model": "doubao-ai-translation",
+  "model": "doubao-translation",
   "choices": [{"index": 0, "message": {"role": "assistant", "content": "你好，世界！"}, "finish_reason": "stop"}],
   "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 }
@@ -293,7 +293,7 @@ Doubao 默认对网络失败/HTTP 5xx 共享重试一次（插件可配）；429
 curl -sS 'https://lingostack.example.com/v1/chat/completions' \
   -H "Authorization: Bearer ${LINGOSTACK_API_KEY}" \
   -H 'Content-Type: application/json' \
-  --data-raw '{"model":"doubao-ai-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello, world!"}]}'
+  --data-raw '{"model":"doubao-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello, world!"}]}'
 ```
 
 ### Hy：使用旧别名并保留粤语目标
@@ -314,7 +314,7 @@ curl -sS 'https://lingostack.example.com/v1/chat/completions' \
   -H 'x-doubao-target-lang: ja' \
   -H 'x-doubao-context-mode: subtitle' \
   -H 'x-doubao-scene: 2' \
-  --data-raw '{"model":"doubao-ai-translation","messages":[{"role":"user","content":"First cue.\nSecond line in the same cue.\n%%\nNext cue."}]}'
+  --data-raw '{"model":"doubao-translation","messages":[{"role":"user","content":"First cue.\nSecond line in the same cue.\n%%\nNext cue."}]}'
 ```
 
 ### SSE：已缓冲完整译文，附零值 usage 帧

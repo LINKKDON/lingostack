@@ -30,7 +30,7 @@ async function publicCall(provider, content, { target = "en", contexts = [], hea
     const response = await loader.fetch(`${isHy ? HY_BASE_URL : "https://doubao-translation.invalid/v1"}/chat/completions`, {
       method: "POST", headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify({
-        model: isHy ? "hy-translation" : "doubao-ai-translation",
+        model: isHy ? "hy-translation" : "doubao-translation",
         ...(target == null ? {} : { target_lang: target }),
         messages: [...contexts.map((text) => ({ role: "system", content: text })), { role: "user", content }],
       }),

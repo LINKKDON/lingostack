@@ -333,7 +333,7 @@ test("Worker reports pre-cancelled Doubao and Hy requests as 499 without fetch",
   let calls = 0;
   await withFetch(async () => { calls += 1; throw new Error("unexpected"); }, async () => {
     const controller = new AbortController(); controller.abort();
-    for (const model of ["doubao-ai-translation", "hy-translation"]) {
+    for (const model of ["doubao-translation", "hy-translation"]) {
       const response = await worker.fetch(workerRequest(model, controller.signal), env);
       assert.equal(response.status, 499);
       assert.equal((await response.json()).error.code, "request_cancelled");

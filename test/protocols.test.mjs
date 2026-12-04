@@ -68,14 +68,14 @@ test("protocolOf returns null for anything else", () => {
 
 test("adapts a string content request", () => {
   const request = adaptRequest("openai-chat", {
-    model: "doubao-ai-translation",
+    model: "doubao-translation",
     messages: [
       { role: "system", content: "Be terse." },
       { role: "user", content: "Hello" },
     ],
   });
   assert.equal(request.protocol, "openai-chat");
-  assert.equal(request.model, "doubao-ai-translation");
+  assert.equal(request.model, "doubao-translation");
   assert.equal(request.text, "Hello");
   assert.deepEqual(request.contexts, ["Be terse."]);
   assert.equal(request.instructions, null);
@@ -274,12 +274,12 @@ test("checkCapabilities rejects tool fields carried on a message", () => {
 /* -------------------------------------------------------------- renderResponse */
 
 test("renderResponse: openai-chat shape", () => {
-  const body = renderResponse("openai-chat", { id: "chatcmpl_test", model: "doubao-ai-translation", content: "你好" });
+  const body = renderResponse("openai-chat", { id: "chatcmpl_test", model: "doubao-translation", content: "你好" });
   assert.deepEqual(body, {
     id: "chatcmpl_test",
     object: "chat.completion",
     created: body.created,
-    model: "doubao-ai-translation",
+    model: "doubao-translation",
     choices: [{ index: 0, message: { role: "assistant", content: "你好" }, finish_reason: "stop" }],
     usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
   });
@@ -304,7 +304,7 @@ test("renderResponse: content is coerced to a string and rejects unknown protoco
 /* -------------------------------------------------------------- renderStream */
 
 test("renderStream: openai-chat emits 2 chunks plus [DONE]", () => {
-  const sse = renderStream("openai-chat", { id: "chatcmpl_s", model: "doubao-ai-translation", content: "hi" });
+  const sse = renderStream("openai-chat", { id: "chatcmpl_s", model: "doubao-translation", content: "hi" });
   const blocks = frames(sse);
   assert.equal(blocks.length, 3);
   assert.equal(blocks[0].data.choices[0].delta.content, "hi");

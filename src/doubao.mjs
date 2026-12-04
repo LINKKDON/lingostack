@@ -141,7 +141,7 @@ export const BROWSER_HEADERS = Object.freeze({
 
 /** Model id accepted by `/v1/models` -> upstream `translate_service` value. */
 export const ENGINES = Object.freeze({
-  "doubao-ai-translation": "1",
+  "doubao-translation": "1",
   "volcengine-translate": "0",
   "microsoft-translator": "3",
 });
@@ -151,10 +151,11 @@ export const ENGINES = Object.freeze({
  * not break. Keys are case-insensitive aliases of a canonical ENGINES id.
  */
 export const MODEL_ALIASES = Object.freeze({
-  "doubao-ai": "doubao-ai-translation",
+  "doubao-ai": "doubao-translation",
+  "doubao-ai-translation": "doubao-translation",
 });
 
-export const DEFAULT_MODEL = "doubao-ai-translation";
+export const DEFAULT_MODEL = "doubao-translation";
 
 /** Case-insensitive lookup: canonical ids plus the legacy aliases above. */
 const MODEL_LOOKUP = new Map();

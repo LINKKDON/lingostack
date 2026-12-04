@@ -4,7 +4,7 @@ import { DoubaoTranslatePlugin } from "../src/index.mjs";
 
 const endpoint = "https://doubao-translation.invalid/v1/chat/completions";
 const chat = (text) => ({
-  model: "doubao-ai-translation",
+  model: "doubao-translation",
   target_lang: "en",
   messages: [{ role: "user", content: text }],
 });

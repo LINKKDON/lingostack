@@ -50,13 +50,13 @@ These warranty exclusions and liability limitations apply only to the extent per
 
 When distributing or modifying the software, continue to comply with LICENSE requirements to retain copyright and permission notices, and preserve applicable source attributions and notices in NOTICE. Rebranding or renaming the repository does not change original copyrights, upstream project names or license ownership. This document does not replace those files or extend contributors' rights to third-party services or content.
 
-## 8. Renaming and existing configuration
+## 8. Deployment and existing configuration
 
-The LingoStack · 译栈 repository is `LINKKDON/lingostack`, the plugin installation source is `github:LINKKDON/lingostack`, the root package is `lingostack`, the Worker package is `lingostack-worker`, and the Wrangler deployment name is `lingostack`. Only the brand, package, repository and deployment names change. Doubao / Hy provider and model IDs, `BASE_URL`, environment variables and existing account IDs remain unchanged. Rebranding does not require recreating accounts.
+The LingoStack · 译栈 repository is `LINKKDON/lingostack`, the plugin installation source is `github:LINKKDON/lingostack`, the root package is `lingostack`, the Worker package is `lingostack-worker`, and the Wrangler deployment name is `lingostack`. Verify the model catalogue, endpoint, environment variables and selected upstream accounts before deployment.
 
-Update or replace the old `github:LINKKDON/magpie-translate` plugin entry in the host with the new source; avoid enabling both packages at once to prevent duplicate registration. Unchanged provider and model IDs do not guarantee that the host automatically migrates credentials or settings stored under a package name. Verify configuration and reconfigure or sign in if needed; upstream accounts do not need to be recreated.
+The host stores plugin credentials and settings. After an upgrade, verify model selection and saved configuration, and avoid enabling duplicate installations. Reconfigure or sign in where needed; software upgrades do not require recreating upstream accounts.
 
-Changing the Wrangler name affects the deployment target and `workers.dev` URL. It does not automatically migrate Secrets, vars, routes or custom domains, or delete the old Worker. Retain the old service before migration, verify and configure the new target separately, and test it before switching clients. See [Worker migration instructions](worker/README.en.md#renaming-and-migrating-existing-deployments). Neither this document nor the repository rename itself performs a live deployment.
+The Wrangler name determines the deployment target and `workers.dev` URL. Editing local configuration does not automatically copy Secrets, vars, routes or custom domains, or delete other Workers. Before changing targets, retain the existing service, verify and configure the target separately, and test it before switching clients. See [Worker deployment configuration and upgrade cutover](worker/README.en.md#deployment-configuration-and-upgrade-cutover). Neither this document nor editing local configuration performs a live deployment.
 
 ## 9. Reporting security issues
 

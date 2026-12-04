@@ -24,16 +24,16 @@
 
 ## 项目简介
 
-「译栈 · LingoStack」是本项目的新品牌。仓库与插件安装地址为 `LINKKDON/lingostack`（安装源 `github:LINKKDON/lingostack`），根包为 `lingostack`，Worker 包为 `lingostack-worker`，Wrangler 部署名为 `lingostack`。更名仅涉及品牌、包名、仓库与部署名：Doubao / Hy 的 provider、model ID、`BASE_URL`、环境变量与现有账户 ID 保持不变，无需因品牌更名重建账户。已有 Worker 的地址与配置迁移见 [Worker 迁移说明](worker/README.md#更名与现有部署迁移)。
+「译栈 · LingoStack」的仓库为 `LINKKDON/lingostack`，插件安装源为 `github:LINKKDON/lingostack`；根包为 `lingostack`，Worker 包为 `lingostack-worker`，Wrangler 部署名为 `lingostack`。部署目标、配置与升级切流步骤见 [Worker 部署配置与升级切流](worker/README.md#部署配置与升级切流)。
 
 本项目把豆包与腾讯 Hy 的翻译服务接入 **OpenAI Chat Completions**，只提供纯文本翻译。根目录是 magpie 插件；`worker/` 是可独立部署的 Cloudflare Worker。两种形态共用 `src/` 中的协议适配、语言处理、拆分回填和上游内核。
 
 | Provider | 模型 | 登录凭证 |
 | --- | --- | --- |
-| `doubao-translation` | `doubao-ai-translation`、`volcengine-translate`、`microsoft-translator` | 豆包 Cookie（`sessionid` 或 `sessionid_ss`） |
+| `doubao-translation` | `doubao-translation`、`volcengine-translate`、`microsoft-translator` | 豆包 Cookie（`sessionid` 或 `sessionid_ss`） |
 | `txhy-translate` | `hy-translation` | 插件匿名登录生成的 `deviceId`；无需用户账号 |
 
-豆包默认模型为 `doubao-ai-translation`，旧模型名 `doubao-ai` 仍可用。Hy 也接受旧名 `hy`。Hy 映射支持 38 个目标语言码；豆包语言映射通过 Read Frog 的 180 个语言标签（去重为 178 个代码）离线测试，这不代表各上游模型对所有语言的质量或可用性保证。显式语言与模型无效时返回错误；提示中未识别出的语言可回退到默认目标语言。
+豆包默认模型为 **Doubao Translation**（`doubao-translation`），旧模型名 `doubao-ai` 仍可用。Hy 也接受旧名 `hy`。Hy 映射支持 38 个目标语言码；豆包语言映射通过 Read Frog 的 180 个语言标签（去重为 178 个代码）离线测试，这不代表各上游模型对所有语言的质量或可用性保证。显式语言与模型无效时返回错误；提示中未识别出的语言可回退到默认目标语言。
 
 ### 选择部署形态
 
@@ -56,11 +56,9 @@
 
 ### magpie 插件
 
-已有 `github:LINKKDON/magpie-translate` 安装项时，请在宿主中更新或替换为 `github:LINKKDON/lingostack`，核对已保存的设置与凭据，并避免同时启用旧、新两份包造成重复注册。provider / model ID 保持不变，但宿主是否按包名保存配置由宿主决定，本项目不保证凭据或设置自动迁移；必要时在新安装项中重新配置或登录。这不要求重建上游账户。
-
 1. 在 magpie → Settings → Plugins 中添加 `github:LINKKDON/lingostack`。
 2. 豆包选择 **Import Doubao Cookie** 并导入本人会话 Cookie；Hy 登录框留空后直接回车，完成匿名登录。
-3. 选择 `doubao-ai-translation` 或 `hy-translation` 使用。插件由宿主提供凭证管理，不需要 Worker API Key。
+3. 选择 `doubao-translation` 或 `hy-translation` 使用。插件由宿主提供凭证管理，不需要 Worker API Key。
 
 ### Cloudflare Worker
 
@@ -99,7 +97,7 @@ curl -N "$WORKER_URL/v1/chat/completions" \
   -H "Authorization: Bearer $API_KEY" \
   -H 'Content-Type: application/json' \
   -H 'x-doubao-context-mode: subtitle' \
-  -d '{"model":"doubao-ai-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello.\n%%\nHow are you?"}],"stream":true,"stream_options":{"include_usage":true}}'
+  -d '{"model":"doubao-translation","target_lang":"zh","messages":[{"role":"user","content":"Hello.\n%%\nHow are you?"}],"stream":true,"stream_options":{"include_usage":true}}'
 ```
 
 `%%` 必须独占一行；需上下文拼接时使用 `subtitle-context`，仅 Doubao 实现，字幕回填为近似处理。豆包插件场景优先级为正文 `doubao_scene` → `x-doubao-scene` → 插件 `scene`；Worker 仅识别该头与 `DOUBAO_DEFAULT_SCENE`，不读正文场景字段。完整协议、字段与示例见 [API 指南](docs/API.md)。
@@ -161,7 +159,7 @@ curl -N "$WORKER_URL/v1/chat/completions" \
 
 | 现象 | 优先检查 |
 | --- | --- |
-| 插件没有供应商或模型 | 核对安装源、新旧包是否重复启用、宿主是否完成插件加载；确认选中正确 provider |
+| 插件没有供应商或模型 | 核对安装源、是否重复安装或启用插件、宿主是否完成插件加载；确认选中正确 provider |
 | `400` / `404` | 使用纯文本 Chat Completions 模板、合法 `target_lang` 和表中模型；Worker Base URL 只保留一层 `/v1` |
 | `401` | 插件按身份过期提示重新登录；Worker 检查 Bearer Key 与部署 Secret，勿把豆包 Cookie 当客户端 Key |
 | `413` | 同时检查正文字符、单行/cue、单元数、批次及请求字节；分段请求并不自动绕开单次限制 |
@@ -176,7 +174,7 @@ curl -N "$WORKER_URL/v1/chat/completions" \
 - 先用无敏感信息的短文本验证；确认所选上游的处理条款与权限，正文会发往上游。
 - Worker 通过 Secret 保存密钥，本地 `.dev.vars` 不提交；限制使用者，设置访问、额度与预算监控。CORS 允许跨域不等于访问控制。
 - 核查宿主、客户端、代理、Cloudflare 和上游的数据处理及日志，按实际需求设置保留与脱敏；不要把 API Key 放进 URL。
-- 更名先核对[插件迁移](#magpie-插件)和 [Worker 迁移](worker/README.md#更名与现有部署迁移)，保留旧服务与回滚配置，测试后切换。
+- 升级前核对[插件配置](#magpie-插件)和 [Worker 部署配置与升级切流](worker/README.md#部署配置与升级切流)，保留现有服务与回滚配置，测试后切换。
 
 ## 开发与测试
 

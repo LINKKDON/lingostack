@@ -80,7 +80,7 @@ function baseOptions(overrides = {}) {
   return {
     texts: ["hello", "world"],
     target: "zh",
-    engine: ENGINES["doubao-ai-translation"],
+    engine: ENGINES["doubao-translation"],
     scene: 2,
     cookie: COOKIE,
     sleep: async () => {},
@@ -120,11 +120,11 @@ test("constants: upstream URL, engine table and default model", () => {
   assert.equal(DESKTOP_PARAMS.version, "1.38.0");
   assert.equal(DESKTOP_PARAMS.version_code, "20800");
   assert.deepEqual({ ...ENGINES }, {
-    "doubao-ai-translation": "1",
+    "doubao-translation": "1",
     "volcengine-translate": "0",
     "microsoft-translator": "3",
   });
-  assert.equal(DEFAULT_MODEL, "doubao-ai-translation");
+  assert.equal(DEFAULT_MODEL, "doubao-translation");
 });
 
 test("every upstream call carries fresh tea_uuid and web_tab_id", () => {
@@ -166,24 +166,27 @@ test("every upstream call carries fresh tea_uuid and web_tab_id", () => {
 });
 
 test("resolveEngine maps each known model to its translate_service", () => {
-  assert.equal(resolveEngine("doubao-ai-translation"), "1");
+  assert.equal(resolveEngine("doubao-translation"), "1");
   assert.equal(resolveEngine("volcengine-translate"), "0");
   assert.equal(resolveEngine("microsoft-translator"), "3");
   assert.equal(resolveEngine(), "1");
   assert.equal(resolveEngine(""), "1");
-  assert.equal(resolveEngine("  doubao-ai-translation  "), "1");
+  assert.equal(resolveEngine("  doubao-translation  "), "1");
   // model ids are matched case-insensitively
-  assert.equal(resolveEngine("doubao-ai-translation"), "1");
+  assert.equal(resolveEngine("doubao-translation"), "1");
   assert.equal(resolveEngine("DOUBAO-AI-TRANSLATION"), "1");
 });
 
-test("resolveEngine still accepts the pre-rename doubao-ai alias", () => {
-  assert.equal(resolveEngine("doubao-ai"), "1");
-  assert.equal(resolveEngine("DOUBAO-AI"), "1");
+test("resolveEngine accepts legacy aliases without advertising extra models", () => {
+  for (const alias of ["doubao-ai", "DOUBAO-AI", "doubao-ai-translation", "DOUBAO-AI-TRANSLATION", "doubao-translation/doubao-ai-translation"]) {
+    assert.equal(resolveEngine(alias), "1", alias);
+  }
+  assert.deepEqual(Object.keys(ENGINES), ["doubao-translation", "volcengine-translate", "microsoft-translator"]);
+  assert.equal(resolveEngine("DOUBAO-TRANSLATION"), "1");
 });
 
 test("resolveEngine accepts the gateway's provider/model spelling", () => {
-  assert.equal(resolveEngine("doubao-translation/doubao-ai-translation"), "1");
+  assert.equal(resolveEngine("doubao-translation/doubao-translation"), "1");
   assert.equal(
     resolveEngine("doubao-translation/volcengine-translate"),
     "0",
@@ -193,9 +196,15 @@ test("resolveEngine accepts the gateway's provider/model spelling", () => {
     "3",
   );
   // a prefix that is not a provider still resolves by its last segment
-  assert.equal(resolveEngine("other/doubao-ai-translation"), "1");
+  assert.equal(resolveEngine("other/doubao-translation"), "1");
   // an unknown last segment is still a 404
   assert.throws(() => resolveEngine("doubao-translation/gpt-4o"), /Unsupported model/);
+});
+
+test("resolveEngine rejects prototype-like model IDs", () => {
+  for (const model of ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty", "CONSTRUCTOR", "doubao-translation/__proto__", "doubao-translation/constructor"]) {
+    assert.throws(() => resolveEngine(model), (error) => error.status === 404 && error.code === "model_not_found", model);
+  }
 });
 
 test("resolveEngine: unknown model is 404 model_not_found", async () => {

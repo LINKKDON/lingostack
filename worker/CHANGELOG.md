@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- Doubao 主模型、默认值与目录统一为 `doubao-translation`，Worker JSON/SSE 回显此规范名；保留旧输入别名兼容，Hy 主模型仍为 `hy-translation`。
+- 中英文 README 去除品牌变更历史叙述，按「译栈 · LingoStack」介绍当前项目；同步部署配置、升级切流及文档链接。
+- 修复模型别名读取继承属性的问题；原型属性名称及其 provider 前缀变体返回 `404 / model_not_found`，不触发上游请求。
+
 - 项目更名为「译栈 · LingoStack」；Worker 包名为 `lingostack-worker`，Wrangler 部署名为 `lingostack`，保留现有模型、凭据变量与协议标识。
 - 增加中英文免责声明链接与 Worker 更名迁移说明；新部署名不会自动迁移或删除旧服务，需检查 Secrets、vars、路由与自定义域名后切换客户端。
 - 完善中英入门导航、部署验证、纯文本/字幕/SSE 示例与排障，新增完整 API、运维迁移和架构开发指南；文档链接与示例纳入测试。
