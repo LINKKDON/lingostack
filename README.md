@@ -134,7 +134,7 @@ curl -N "$WORKER_URL/v1/chat/completions" \
 | `requestTimeoutMs` / `totalTimeoutMs` | `45000` / `180000` | 豆包单批 / 整体超时；范围 1000–600000 / 1000–3600000 毫秒 |
 | `authTimeoutMs` | `10000` | 豆包登录检查超时；范围 1000–120000 毫秒 |
 | `maxRetries` | `1` | 豆包 5xx / 网络错误重试次数；范围 0–10 |
-| `hyMaxConcurrency` | `4` | Hy 单元并发，范围 1–16 |
+| `hyMaxConcurrency` | `6` | Hy 单元并发，范围 1–16；实际还受进程级在途上限 6 约束（调高不会更快），收到 429 时自动降档 |
 | `hyRequestTimeoutMs` / `hyTotalTimeoutMs` | `60000` / `300000` | Hy 单元 / 整体超时；范围 1000–600000 / 1000–3600000 毫秒 |
 | `hyTargetLang` | `zh` | Hy 默认目标语言；未设置时也读取 `targetLang` |
 
@@ -149,13 +149,14 @@ curl -N "$WORKER_URL/v1/chat/completions" \
 | `DOUBAO_DEFAULT_TARGET_LANG` | 否 | `zh` |
 | `DOUBAO_DEFAULT_SCENE` | 否 | `2`，范围 1–6 |
 | `DOUBAO_MAX_CONCURRENCY` | 否 | `4`，范围 1–4 |
+| `HY_MAX_CONCURRENCY` | 否 | `6`，Hy 单元并发，范围 1–6 |
 | `HY_DEFAULT_TARGET_LANG` | 否 | `zh`，Hy 的独立目标语言默认值，不继承 Doubao 语言变量 |
 
 `API_KEY` 对 `/v1/chat/completions` 和 `/v1/models` 都必需。只使用 Hy 时可不设置豆包 Cookie；Hy 仍须通过 Worker API Key 认证。默认环境变量见 `worker/wrangler.jsonc` 与 `worker/.dev.vars.example`。
 
 ## 错误处理与排障
 
-错误使用 OpenAI 风格 JSON 信封，包含稳定的 `error.code`。常见状态：`400` 请求或能力不支持、目标语言无效；`401` 凭证失效或 Worker API Key 错误；`404` 模型或路径不存在；`413` 超限；`429` 上游限流；`499` 客户端取消；`502` 上游错误；`503` Worker 配置错误；`504` 上游超时。插件会在凭证过期时附带 `X-Magpie-Sign-In: expired`。豆包 5xx / 网络错误默认重试一次，Worker 固定一次；Hy 网络错误 / 5xx 重试一次，401/403 时重新匿名登录一次，429 不重试。Worker 错误响应带 `x-request-id`。
+错误使用 OpenAI 风格 JSON 信封，包含稳定的 `error.code`。常见状态：`400` 请求或能力不支持、目标语言无效；`401` 凭证失效或 Worker API Key 错误；`404` 模型或路径不存在；`413` 超限；`429` 上游限流；`499` 客户端取消；`502` 上游错误；`503` Worker 配置错误；`504` 上游超时。插件会在凭证过期时附带 `X-Magpie-Sign-In: expired`。豆包 5xx / 网络错误默认重试一次，Worker 固定一次；Hy 网络错误 / 5xx 重试一次，401/403 时重新匿名登录一次；429 由进程级节流自动退避重试最多 3 次，仍失败则返回 429 并带 `Retry-After`。Worker 错误响应带 `x-request-id`。
 
 | 现象 | 优先检查 |
 | --- | --- |
@@ -163,7 +164,7 @@ curl -N "$WORKER_URL/v1/chat/completions" \
 | `400` / `404` | 使用纯文本 Chat Completions 模板、合法 `target_lang` 和表中模型；Worker Base URL 只保留一层 `/v1` |
 | `401` | 插件按身份过期提示重新登录；Worker 检查 Bearer Key 与部署 Secret，勿把豆包 Cookie 当客户端 Key |
 | `413` | 同时检查正文字符、单行/cue、单元数、批次及请求字节；分段请求并不自动绕开单次限制 |
-| `429` / `502` / `504` | 降低并发与频率，检查上游服务；不要对 `429` 无上限重试 |
+| `429` / `502` / `504` | 降低并发与频率，检查上游服务；不要对 `429` 无上限重试（Hy 已在插件内自动退避重试 3 次，Doubao 的普通 429 重试 2 次；Doubao 的风控配额 429 不重试）|
 | Worker `503` / 健康正常但翻译失败 | 核对当前 Worker 名称、Secrets/vars；`/health` 不探测上游，需分别测试选定模型 |
 | `499` / SSE 暂时无内容 | `499` 表示客户端取消；SSE 等整次翻译就绪才发出，检查客户端超时而非假定流式失效 |
 

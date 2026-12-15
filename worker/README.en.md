@@ -89,6 +89,7 @@ Changing repository configuration itself does not deploy, move live settings or 
 | `DOUBAO_DEFAULT_TARGET_LANG` | No | `zh`, Doubao fallback target language |
 | `DOUBAO_DEFAULT_SCENE` | No | `2`, Doubao scene, range 1–6 |
 | `DOUBAO_MAX_CONCURRENCY` | No | `4`, Doubao batch concurrency, range 1–4 |
+| `HY_MAX_CONCURRENCY` | No | `6`, Hy unit concurrency, range 1–6 |
 | `HY_DEFAULT_TARGET_LANG` | No | Hy fallback target language is `zh`; it does not inherit the Doubao language variable |
 
 `x-doubao-scene` sets the request's Doubao scene, otherwise `DOUBAO_DEFAULT_SCENE` applies; the Worker does not read `doubao_scene` from the request body. A missing or invalid `API_KEY`, or a missing Doubao Cookie, returns `503 configuration_error`; an invalid fallback target language returns `400` when that fallback is selected. Hy target-language resolution prioritizes an explicit request value, then language hints/context, then `HY_DEFAULT_TARGET_LANG` or `zh`. An unsupported explicit Hy language returns `400` with supported codes.
@@ -143,13 +144,13 @@ Character counts use JavaScript string length (UTF-16 code units); the HTTP body
 
 Requests exceeding body, text, unit or batch limits return `413 request_too_large`. Hy sends one nonempty-line unit per upstream call; its `%%` markers and blank lines stay local, and Hy does not stitch adjacent subtitle sentences before sending them upstream. In Doubao subtitle modes, only cue boundaries stay local; in-cue line breaks and blank lines go upstream. Doubao `subtitle-context` uses an 800-character stitching threshold.
 
-Worker translation calls have a 45-second per-call timeout and a 90-second total timeout; Hy anonymous login has a separate 10-second timeout. The environment variable controls Doubao batch concurrency; Hy unit concurrency is fixed at 4. `/health` only checks the Worker process, not upstream availability.
+Worker translation calls have a 45-second per-call timeout and a 90-second total timeout; Hy anonymous login has a separate 10-second timeout. `DOUBAO_MAX_CONCURRENCY` controls Doubao batch concurrency and `HY_MAX_CONCURRENCY` controls Hy unit concurrency (1–6, default 6); Hy and Doubao each have a throttle shared inside the isolate that caps in-flight calls and handles 429 backoff (Hy also has a 100 ms start spacing and a short-text cache). `/health` only checks the Worker process, not upstream availability.
 
 ## Errors and retries
 
 Errors use an OpenAI-style JSON envelope with `error.code`; Worker responses include `x-request-id`. Common HTTP statuses: `400` invalid request, language or unsupported feature; `401` invalid API Key; `404` unknown path/model; `405` unsupported method; `413` request too large; `429` upstream rate limit; `499` request cancelled; `502` upstream failure; `503` Worker configuration error; `504` request timeout.
 
-Network failures and upstream 5xx responses are retried at most once. On Hy 401/403, the Worker obtains a fresh anonymous login and retries once; 429 is not retried. Worker responses include CORS headers; preflight permits `authorization`, `content-type`, `x-api-key`, `x-doubao-target-lang`, `x-doubao-scene` and `x-doubao-context-mode`, and exposes `retry-after` and `x-request-id`.
+Network failures and upstream 5xx responses are retried at most once. On Hy 401/403, the Worker obtains a fresh anonymous login and retries once; a Hy 429 is retried up to 3 times with backoff by the throttle, then returned as 429 with `Retry-After`. A plain Doubao 429 is retried up to 2 times the same way; Doubao's risk-control quota codes are never retried. Worker responses include CORS headers; preflight permits `authorization`, `content-type`, `x-api-key`, `x-doubao-target-lang`, `x-doubao-scene` and `x-doubao-context-mode`, and exposes `retry-after` and `x-request-id`.
 
 | Symptom | Check first |
 | --- | --- |

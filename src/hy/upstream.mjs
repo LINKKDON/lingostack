@@ -187,6 +187,10 @@ function readJsonBody(payload) {
   };
 }
 
+// `Retry-After` parsing is shared with the Doubao path and lives in the generic throttle.
+import { parseRetryAfter } from "../throttle.mjs";
+export { parseRetryAfter };
+
 function upstreamMessage(status, detail) {
   let message = detail.slice(0, 300);
   try {
@@ -266,8 +270,8 @@ export async function translateSegment({
   };
 
   // A transport failure or a 5xx is retried once, as the Doubao path does;
-  // 401/403 re-login below has its own single retry, and 429 is never retried
-  // (it would only add load to a limit that already answered).
+  // 401/403 re-login below has its own single retry, and 429 is not retried
+  // here: the process-wide throttle (./throttle.mjs) paces and retries it.
   let credentials = await login(auth.authorize);
   let retries = 0;
   let refreshed = false;
@@ -302,7 +306,14 @@ export async function translateSegment({
   if (!res.ok) {
     const detail = await readResponse(res, signal);
     const message = upstreamMessage(res.status, detail);
-    if (res.status === 429) throw upstreamError(message, "upstream_rate_limited", 429);
+    if (res.status === 429) {
+      // The throttle (`./throttle.mjs`) owns retrying; hand it the upstream's own
+      // pacing hint when there is one.
+      const limited = upstreamError(message, "upstream_rate_limited", 429);
+      const waitMs = parseRetryAfter(res.headers?.get?.("retry-after"));
+      if (waitMs !== null) limited.retryAfterMs = waitMs;
+      throw limited;
+    }
     if (res.status === 400) throw invalid(message, "upstream_rejected");
     throw upstreamError(message, "upstream_http_error", 502);
   }

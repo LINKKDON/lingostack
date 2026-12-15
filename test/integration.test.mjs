@@ -22,13 +22,18 @@
 //
 // Zero dependencies, offline, node:test + node:assert/strict.
 
-import { test } from "node:test";
+import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { DoubaoTranslatePlugin } from "../src/index.mjs";
 import { KNOWN_LANGS, normalizeLanguage } from "../src/lang.mjs";
 import { errorType } from "../src/errors.mjs";
+import { sharedDoubaoMemo } from "../src/doubao-memo.mjs";
+
+beforeEach(() => {
+  sharedDoubaoMemo.reset();
+});
 
 /* ------------------------------------------------------------------ setup */
 
@@ -75,6 +80,7 @@ function recordingStub(respond = (body) => new Response(sse(echoItems(body.raw_t
 
 /** A fresh plugin instance plus a loader that resolves the fake Cookie. */
 async function makePlugin(rawOptions = {}) {
+  sharedDoubaoMemo.reset();
   const inst = await DoubaoTranslatePlugin({ magpie: { options: () => ({}) } }, rawOptions);
   const auth = await inst.auth.loader(async () => ({ type: "api", key: COOKIE }), { models: {} });
   return { inst, auth };
@@ -82,6 +88,7 @@ async function makePlugin(rawOptions = {}) {
 
 /** POST a JSON body through the loader and decode whatever comes back. */
 async function call(auth, path, body, headers = {}) {
+  sharedDoubaoMemo.reset();
   const response = await auth.fetch(ORIGIN + path, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
@@ -634,6 +641,7 @@ test("concurrent translated turns are allowed to overlap", async () => {
 
 /** Peak number of upstream calls in flight for one request. */
 async function peakConcurrency(options, lines) {
+  sharedDoubaoMemo.reset();
   let inFlight = 0;
   let peak = 0;
   const { auth } = await makePlugin(options);

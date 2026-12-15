@@ -22,6 +22,8 @@ import { renderResponse, renderStream } from "../protocols.mjs";
 import { collectTexts, planBatches, rebuild, splitUnits } from "../units.mjs";
 import { LANGUAGE_PATTERN, normalizeLanguage, stripInstruction } from "../lang.mjs";
 import { HY_MAX_CHARS, createHyAuth, translateSegment } from "./upstream.mjs";
+import { sharedMemo } from "./memo.mjs";
+import { sharedThrottle } from "./throttle.mjs";
 import { hyLanguageList, toHyLang } from "./langs.mjs";
 
 // `crypto.randomUUID` is a global in Node 19+, Bun and Workers; importing
@@ -60,9 +62,9 @@ function requireModel(model) {
 }
 
 const DEFAULTS = {
-  // Same default as Doubao. Hy has no batch endpoint, so this is the only
-  // speed lever, but the two providers stay on one number unless overridden.
-  maxConcurrency: LIMITS.defaultConcurrency,
+  // Hy has no batch endpoint, so this is the only speed lever. Its default is
+  // its own number (LIMITS.hyDefaultConcurrency), not the Doubao one.
+  maxConcurrency: LIMITS.hyDefaultConcurrency,
   requestTimeoutMs: 60000,
   totalTimeoutMs: 300000,
   targetLang: "zh",
@@ -173,6 +175,35 @@ function credentialOf(auth) {
   return key;
 }
 
+/**
+ * One unit through the process-wide pacing: a shared in-flight cap, spacing and
+ * 429 backoff (`./throttle.mjs`). Short units are also memoised and de-duplicated
+ * across requests (`./memo.mjs`), so a label repeated on a page costs one call
+ * and a re-sent request does not translate finished units again. The per-attempt
+ * timeout starts when a call is sent, not while it waits in the queue.
+ */
+function translateCore({ core, target, auth, signal, requestTimeoutMs }) {
+  const run = (sig) =>
+    sharedThrottle.run(
+      () =>
+        translateSegment({
+          text: core,
+          targetLang: target,
+          auth,
+          signal: combineSignals(timeoutSignal(requestTimeoutMs), sig),
+        }),
+      sig,
+    );
+  if (core.length > LIMITS.hyCacheUnitChars) return run(signal);
+  const key = `${target}\u0000${core}`;
+  const hit = sharedMemo.get(key);
+  if (hit !== undefined) return Promise.resolve({ text: hit, detected: null });
+  return sharedMemo.shared(key, run, signal).then((result) => {
+    sharedMemo.set(key, result.text);
+    return result;
+  });
+}
+
 async function translateText({ text, target, auth, options, requestSignal }) {
   requestSignal?.throwIfAborted();
   if (text.length > LIMITS.hyTotalChars) {
@@ -210,9 +241,18 @@ async function translateText({ text, target, auth, options, requestSignal }) {
           const index = next++;
           const unit = texts[index];
           const { lead, core, trail } = splitPadding(unit);
-          const signal = combineSignals(timeoutSignal(options.requestTimeoutMs), totalSignal);
           const translated = core
-            ? lead + (await translateSegment({ text: core, targetLang: target, auth, signal })).text + trail
+            ? lead +
+              (
+                await translateCore({
+                  core,
+                  target,
+                  auth,
+                  signal: totalSignal,
+                  requestTimeoutMs: options.requestTimeoutMs,
+                })
+              ).text +
+              trail
             : unit;
           outputBytes += encoder.encode(translated).byteLength;
           if (outputBytes > LIMITS.hyResponseBytes) {

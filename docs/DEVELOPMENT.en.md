@@ -45,7 +45,7 @@ The module map and behavioral constraints are maintained in [CONTRACT](../CONTRA
 
 ## 3. What regression tests establish
 
-`npm test` runs root language, unit, protocol, plugin integration, lifecycle/cancellation, documentation and package metadata tests. `npm --prefix worker run build` bundles, checks syntax, runs Worker hardening tests and enforces the 45,000-byte output budget. `npm --prefix worker run check` only checks that the committed bundle exactly matches current source.
+`npm test` runs root language, unit, protocol, plugin integration, lifecycle/cancellation, documentation and package metadata tests. `npm --prefix worker run build` bundles, checks syntax, runs Worker hardening tests and enforces the 50,000-byte output budget. `npm --prefix worker run check` only checks that the committed bundle exactly matches current source.
 
 Tests mock upstream services. They establish behavior for given responses, not current live availability, translation quality, throughput or rate-limit thresholds. Record real integration tests separately with date, environment, samples and redacted results. Do not inject personal Cookies into CI.
 

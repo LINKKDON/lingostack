@@ -167,7 +167,7 @@ Doubao ID 匹配不区分大小写，接受 `provider/model` 的最后一个 `/`
 | `authTimeoutMs` | `10000` | 整数 1000–120000，Doubao 登录账户信息检查 |
 | `maxRetries` | `1` | 整数 0–10，Doubao 网络/5xx 共享重试预算 |
 | `hyTargetLang` | `hyTargetLang ?? targetLang` 再回退 `zh` | Hy 独立默认目标；显式空串会遮住共享值，然后回退 `zh` |
-| `hyMaxConcurrency` | `4` | 整数 1–16，Hy 单元请求并发；不继承 `maxConcurrency` |
+| `hyMaxConcurrency` | `6` | 整数 1–16，Hy 单元请求并发；不继承 `maxConcurrency`，且受进程级在途上限 6 约束（插件里设更大的值会被限流器压在 6；Worker 的 `HY_MAX_CONCURRENCY` 大于 6 则返回 503） |
 | `hyRequestTimeoutMs` | `60000` | 整数 1000–600000，Hy 每单元超时；不继承 `requestTimeoutMs` |
 | `hyTotalTimeoutMs` | `300000` | 整数 1000–3600000，Hy 翻译总超时；不继承 `totalTimeoutMs` |
 
@@ -183,7 +183,7 @@ Doubao ID 匹配不区分大小写，接受 `provider/model` 的最后一个 `/`
   "authTimeoutMs": 10000,
   "maxRetries": 1,
   "hyTargetLang": "yue",
-  "hyMaxConcurrency": 4,
+  "hyMaxConcurrency": 6,
   "hyRequestTimeoutMs": 60000,
   "hyTotalTimeoutMs": 300000
 }
@@ -199,9 +199,10 @@ Doubao ID 匹配不区分大小写，接受 `provider/model` 的最后一个 `/`
 | `DOUBAO_DEFAULT_TARGET_LANG` | `zh` | 仅 Doubao 默认目标 |
 | `DOUBAO_DEFAULT_SCENE` | `2`，有效整数 1–6 | 仅 Doubao；请求未显式指定时校验，无效 `503` |
 | `DOUBAO_MAX_CONCURRENCY` | `4`，有效整数 1–4 | 仅 Doubao；无效 `503`，不是 clamp |
+| `HY_MAX_CONCURRENCY` | `6`，有效整数 1–6 | 仅 Hy 翻译单元并发；无效 `503`，不是 clamp |
 | `HY_DEFAULT_TARGET_LANG` | `zh` | 仅 Hy 默认目标，不继承 Doubao 配置 |
 
-Hy 分支不需要 Doubao Cookie，独立生成 isolate 内匿名 deviceId 并复用 token。Worker 没有 `HY_MAX_CONCURRENCY`、可配置超时或 `MAX_RETRIES` env；给这些名字赋值不会改变当前实现。部署配置见 [Worker 配置](../worker/wrangler.jsonc) 与[运维指南](OPERATIONS.md)。Cloudflare 的 vars/secrets 属于具体环境，命名环境不继承这些绑定，参见 [Cloudflare environments](https://developers.cloudflare.com/workers/wrangler/environments/)；凭据用 secrets，不写到公开 vars。
+Hy 分支不需要 Doubao Cookie，独立生成 isolate 内匿名 deviceId 并复用 token。Hy 并发由 `HY_MAX_CONCURRENCY` 设置（整数 1–6，默认 6）；Worker 没有可配置超时或 `MAX_RETRIES` env，给这些名字赋值不会改变当前实现。部署配置见 [Worker 配置](../worker/wrangler.jsonc) 与[运维指南](OPERATIONS.md)。Cloudflare 的 vars/secrets 属于具体环境，命名环境不继承这些绑定，参见 [Cloudflare environments](https://developers.cloudflare.com/workers/wrangler/environments/)；凭据用 secrets，不写到公开 vars。
 
 ### 实际超时与重试
 
@@ -213,7 +214,7 @@ Hy 分支不需要 Doubao Cookie，独立生成 isolate 内匿名 deviceId 并�
 
 这是代码中翻译任务的计时器，不是从收取 HTTP body 起的整个请求墙钟预算，也不是 Cloudflare 平台限额的说明。调用方取消优先映射 `499`，任务/上游超时为 `504`；首个失败会取消同请求的兄弟任务，保留首个错误。Hy 匿名登录有共享 single-flight，某一等待者取消不会取消其他等待者的登录。
 
-Doubao 默认对网络失败/HTTP 5xx 共享重试一次（插件可配）；429、取消、超时不走该重试。Hy 网络/5xx 共享一次重试，另有 401/403 后刷新匿名登录一次，仍失败则 `sign_in_expired`；不自动重试任意 SSE/业务错误，也没有通用 `Retry-After` 睡眠重试器。
+Doubao 默认对网络失败/HTTP 5xx 共享重试一次（插件可配）；取消、超时不走该重试。Doubao 的普通 HTTP 429 由进程级节流（`src/doubao-throttle.mjs`，通用实现 `src/throttle.mjs`）退避重试最多 2 次，仍失败则返回 429 并带 `Retry-After`（上游要求等待更久时原样转达，否则为合成值）；SSE 风控配额码（710022002 / 710022013）不重试。Hy 网络/5xx 共享一次重试，另有 401/403 后刷新匿名登录一次，仍失败则 `sign_in_expired`；Hy 的 429 由进程级节流（`src/hy/throttle.mjs`）退避重试最多 3 次，仍失败则返回 429 并带合成的 `Retry-After`；不自动重试任意 SSE/业务错误。
 
 ## 9. JSON 与 SSE 响应
 
@@ -268,9 +269,9 @@ Doubao 默认对网络失败/HTTP 5xx 共享重试一次（插件可配）；429
 | `404 / model_not_found` | 不支持的模型；插件 `param: "model"`，Worker 通常 null |
 | `404 / not_found`、`405 / method_not_allowed` | Worker 路由或翻译 method 错误 |
 | `413 / request_too_large` | body、正文、单元、批次规划超限 |
-| `429 / upstream_rate_limit` | Doubao HTTP 429；若上游有可接受 `Retry-After` 则转发 |
+| `429 / upstream_rate_limit` | Doubao HTTP 429；退避重试最多 2 次后返回，上游要求等待更久时转发其 `Retry-After`，否则为合成值 |
 | `429 / upstream_quota_exceeded` | Doubao SSE 配额码；不合成 `Retry-After` |
-| `429 / upstream_rate_limited` | Hy HTTP 429，注意结尾 `d`；当前不复制上游 `Retry-After` |
+| `429 / upstream_rate_limited` | Hy HTTP 429，注意结尾 `d`；重试耗尽后返回合成的 `Retry-After`（秒） |
 | `499 / request_cancelled`、`504 / upstream_timeout` | 调用方取消 / 上游或任务计时器超时 |
 | `502 / upstream_auth_error` | Doubao 明确失效业务码；**插件将 HTTP status 改成 401**，Worker 保持 502 |
 | `502 / upstream_http_error`、`upstream_network_error` | 其他上游 HTTP/网络失败；普通 Doubao HTTP 401/403 也可能落这里，不自动等价于 Cookie 失效 |

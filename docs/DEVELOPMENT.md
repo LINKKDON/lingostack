@@ -45,7 +45,7 @@ HTTP 客户端 → worker/src/worker-entry.mjs        ↗
 
 ## 3. 回归测试覆盖什么
 
-`npm test` 运行根目录的语言、单元、协议、插件集成、生命周期/取消、文档与打包元数据测试。`npm --prefix worker run build` 依次打包、语法检查、运行 Worker hardening 测试、检查 45,000 字节产物预算；`npm --prefix worker run check` 只验证已提交产物与当前源码完全一致。
+`npm test` 运行根目录的语言、单元、协议、插件集成、生命周期/取消、文档与打包元数据测试。`npm --prefix worker run build` 依次打包、语法检查、运行 Worker hardening 测试、检查 50,000 字节产物预算；`npm --prefix worker run check` 只验证已提交产物与当前源码完全一致。
 
 测试使用 mock 上游；它们证明代码在给定响应下的行为，不证明真实服务当前可用、语言质量、实际吞吐或限流阈值。真实联调须单独记录环境、日期、样本和脱敏结果，不在 CI 注入个人 Cookie。
 

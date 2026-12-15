@@ -23,6 +23,7 @@ import {
   translateBatch,
   validateCookie,
 } from "./doubao.mjs";
+import { translateTexts } from "./doubao-translate.mjs";
 import { resolveTargetLanguage, stripInstruction } from "./lang.mjs";
 import { renderResponse, renderStream } from "./protocols.mjs";
 import {
@@ -169,58 +170,34 @@ async function translate(adapted, { instruction, cookie, options, requestSignal,
   }
   withinLimits(adapted.text, texts);
 
-  const batches = planBatches(texts);
-  const task = new AbortController();
-  const totalSignal = combineSignals(timeoutSignal(options.totalTimeoutMs), requestSignal, task.signal);
-  // Batches run concurrently up to `maxConcurrency`; results keep the batch
-  // order so `rebuild` still aligns one result per unit. A single batch still
-  // runs alone, so short inputs behave exactly as before.
-  const results = new Array(batches.length);
-  let next = 0;
-  let failed = false;
-  let firstError;
-  const workers = Math.max(1, Math.min(options.maxConcurrency, batches.length));
-  await Promise.all(
-    Array.from({ length: workers }, async () => {
-      try {
-        while (!failed && next < batches.length) {
-          totalSignal?.throwIfAborted();
-          const index = next++;
-          const batchSignal = combineSignals(
-            timeoutSignal(options.requestTimeoutMs),
-            totalSignal,
-          );
-          results[index] = await translateBatch({
-            texts: batches[index],
-            target,
-            engine,
-            scene: adapted.scene,
-            cookie,
-            fetchImpl,
-            signal: batchSignal,
-            requestSignal,
-            retries: options.maxRetries,
-          });
-        }
-      } catch (error) {
-        // Preserve the first failure; sibling cancellation is only cleanup.
-        if (!failed) {
-          failed = true;
-          firstError = error;
-          task.abort(error);
-        }
-      }
-    }),
-  );
-  if (failed) throw firstError;
-  const flat = results.flat();
-  if (flat.length !== texts.length) {
-    throw upstreamError(
-      "Doubao returned an incomplete translation.",
-      "upstream_incomplete_result",
-    );
-  }
-  return stitched ? rebuildCues(nodes, flat) : rebuild(segments, flat);
+  // Reject an input that cannot fit the four-batch ceiling before anything is sent,
+  // whatever the memo could answer.
+  planBatches(texts);
+  const totalSignal = combineSignals(timeoutSignal(options.totalTimeoutMs), requestSignal);
+  // `translateTexts` (`./doubao-translate.mjs`) answers repeats from the memo, runs
+  // the rest through the shared pool and the process-wide Doubao pacing, and the
+  // per-attempt timeout starts when a call is sent, not while it waits in the queue.
+  const translated = await translateTexts({
+    texts,
+    engine,
+    target,
+    scene: adapted.scene,
+    concurrency: options.maxConcurrency,
+    signal: totalSignal,
+    send: (batch, signal) =>
+      translateBatch({
+        texts: batch,
+        target,
+        engine,
+        scene: adapted.scene,
+        cookie,
+        fetchImpl,
+        signal: combineSignals(timeoutSignal(options.requestTimeoutMs), signal),
+        requestSignal,
+        retries: options.maxRetries,
+      }),
+  });
+  return stitched ? rebuildCues(nodes, translated) : rebuild(segments, translated);
 }
 
 export const DoubaoTranslatePlugin = async (input, rawOptions) => {

@@ -17,6 +17,9 @@
 | 模块 | 职责 |
 | --- | --- |
 | `src/limits.mjs` | 公共大小、批次、并发上限与模型展示常量 |
+| `src/throttle.mjs`、`src/hy/throttle.mjs`、`src/doubao-throttle.mjs` | 进程级在途上限、起步间隔与 429 退避重试；Hy 与豆包各用自己的参数 |
+| `src/memo.mjs`、`src/hy/memo.mjs`、`src/doubao-memo.mjs` | 短文本内存缓存与同文请求合并，只在进程内存中，不落盘 |
+| `src/batch-pool.mjs`、`src/doubao-translate.mjs` | 批次并发池（失败后停止出队并取消同级）与豆包单元的去重、缓存和调度 |
 | `src/errors.mjs` | `ServiceError`、公开错误封装、取消与超时分类 |
 | `src/plugin-kit.mjs` | 插件选项、请求读取、信号组合、客户端缓存与失败响应 |
 | `src/protocols.mjs` | Chat Completions 输入适配与 JSON/SSE 渲染 |
@@ -59,7 +62,7 @@
 
 - 客户端取消为 `499 request_cancelled`；上游/任务超时为 `504 upstream_timeout`。客户端取消状态优先，不将常规取消包装成 `500 internal_error`。
 - 只有明确身份失效才提示重新登录。账户接口网络失败、5xx 与格式异常不应宣称 Cookie 过期。
-- 豆包的网络/5xx 共用 `maxRetries` 预算；Hy 的网络/5xx 共用一次重试预算。401/403 匿名身份刷新另有一次预算；400/429 不因网络重试策略反复发送。
+- 豆包的网络/5xx 共用 `maxRetries` 预算；Hy 的网络/5xx 共用一次重试预算。401/403 匿名身份刷新另有一次预算；400 不因网络重试策略反复发送；429 只由节流器按退避重试（Hy 最多 3 次，豆包普通 429 最多 2 次，豆包风控配额码不重试）。
 - 取消与超限错误是最终错误，不应被当作普通网络波动重试。
 - 供应商错误码允许不同，但两种外壳应遵守相同取消、大小限制和公开错误分类约束。错误文案应中性或标注正确供应商。
 - SSE 响应是翻译完成后封装的兼容输出，不声称上游翻译逐 token 直通。usage 为兼容字段，不代表真实计费 token。
@@ -71,7 +74,7 @@
 - Worker 不支持字段的校验清单比插件短；不要把“兼容 Chat Completions”写成完整支持 OpenAI 能力。
 - Worker 只公开 `/health`、`/v1/models`、`/v1/chat/completions` 与 OPTIONS。`/health` 和 OPTIONS 不鉴权，模型列表与翻译鉴权。
 - 两家插件的数值选项实际属于同一包级对象，Hy 使用 `hy*` 键避免污染豆包；构造期无效数值回落默认，语言校验留在请求期。
-- Worker 超时和 Hy 并发固定；豆包并发可用环境变量调整，具体键与默认值见四份 README。
+- Worker 超时固定；豆包并发由 `DOUBAO_MAX_CONCURRENCY`（1–4）、Hy 并发由 `HY_MAX_CONCURRENCY`（1–6）调整，具体键与默认值见四份 README。
 
 ## 变更验收
 

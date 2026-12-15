@@ -34,6 +34,9 @@
       },
       "DOUBAO_MAX_CONCURRENCY": {
         "description": "Optional. Max concurrent upstream batches per request, 1-4. Defaults to 4."
+      },
+      "HY_MAX_CONCURRENCY": {
+        "description": "Optional. Max concurrent Hy unit requests per request, 1-6. Defaults to 6."
       }
     }
   },

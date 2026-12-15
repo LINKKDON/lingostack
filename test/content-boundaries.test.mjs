@@ -1,15 +1,28 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, beforeEach } from "node:test";
 
 import { languageFromInstruction, stripInstruction } from "../src/lang.mjs";
 import { splitMerged } from "../src/units.mjs";
 import { toHyLang } from "../src/hy/langs.mjs";
 import { resolveHyTarget, HyTranslatePlugin, HY_BASE_URL } from "../src/hy/plugin.mjs";
 import { DoubaoTranslatePlugin } from "../src/index.mjs";
+import { sharedMemo } from "../src/hy/memo.mjs";
+import { sharedThrottle } from "../src/hy/throttle.mjs";
+import { sharedDoubaoMemo } from "../src/doubao-memo.mjs";
+
+// The Hy memo and throttle are process-wide: start every test clean and fast.
+beforeEach(() => {
+  sharedDoubaoMemo.reset();
+  sharedMemo.reset();
+  sharedThrottle.reset();
+  sharedThrottle.configure({ minIntervalMs: 0, backoffBaseMs: 1, backoffMaxMs: 5, recoverMs: 20 });
+});
 
 // Every public-path check injects fetch; no login or translation reaches a network.
 async function publicCall(provider, content, { target = "en", contexts = [], headers = {}, translation } = {}) {
+  sharedDoubaoMemo.reset();
   const isHy = provider === "hy";
+  sharedMemo.clear(); sharedDoubaoMemo.reset(); // repeated texts across cases must reach the stubbed upstream
   const plugin = await (isHy ? HyTranslatePlugin : DoubaoTranslatePlugin)({}, {});
   const loader = await plugin.auth.loader(async () => ({
     type: "api", key: isHy ? `content-boundaries-${crypto.randomUUID()}` : "sessionid=fixture",

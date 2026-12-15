@@ -67,7 +67,7 @@
       "totalTimeoutMs": 180000,
       "authTimeoutMs": 10000,
       "maxRetries": 1,
-      "hyMaxConcurrency": 4,
+      "hyMaxConcurrency": 6,
       "hyRequestTimeoutMs": 60000,
       "hyTotalTimeoutMs": 300000
     }

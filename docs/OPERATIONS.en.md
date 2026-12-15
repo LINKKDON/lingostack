@@ -89,7 +89,7 @@ git remote set-url origin https://github.com/LINKKDON/lingostack.git
 | `401` | Matching Worker Key versus an upstream identity error code | Distinguish client Key failure from Cookie expiration before replacing credentials |
 | `400` / `404` | `error.code`, model, path, target language and fields | Compare with the [API reference](API.en.md); this is translation, not general chat |
 | `413` | HTTP bytes, UTF-16 length, units and batches | Split input on the client; raising timeouts does not solve capacity errors |
-| `429` | Selected upstream rate limits | Reduce concurrency/frequency and respect Retry-After if returned; avoid immediate retry loops |
+| `429` | Selected upstream rate limits | Reduce concurrency/frequency and respect Retry-After if returned; avoid immediate retry loops. Hy already retries a 429 3 times internally and Doubao retries a plain 429 2 times (risk-control quota codes are not retried); the returned Retry-After may be synthesized |
 | `499` / `504` | Client/proxy timeouts and cancellation | Distinguish client cancellation from upstream timeout; reproduce with smaller input |
 | `502` | Upstream payload, raw/output byte limits, format changes | Keep redacted error codes and timestamps, retest short text; do not assume expired credentials |
 | `/health` succeeds but translation fails | Configuration and upstream path | The health route checks neither; perform a translation probe |

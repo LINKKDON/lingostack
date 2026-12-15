@@ -134,7 +134,7 @@ These are package-level `rawOptions`; defaults are in root `package.json` under 
 | `requestTimeoutMs` / `totalTimeoutMs` | `45000` / `180000` | Doubao per-batch / total timeout; 1000–600000 / 1000–3600000 ms |
 | `authTimeoutMs` | `10000` | Doubao sign-in probe timeout; 1000–120000 ms |
 | `maxRetries` | `1` | Doubao 5xx / network retry count; 0–10 |
-| `hyMaxConcurrency` | `4` | Hy unit concurrency, 1–16 |
+| `hyMaxConcurrency` | `6` | Hy unit concurrency, 1–16; also capped by the process-wide in-flight limit of 6 (raising it is not faster) and lowered automatically on a 429 |
 | `hyRequestTimeoutMs` / `hyTotalTimeoutMs` | `60000` / `300000` | Hy per-unit / total timeout; 1000–600000 / 1000–3600000 ms |
 | `hyTargetLang` | `zh` | Hy fallback language; also reads `targetLang` when unset |
 
@@ -149,13 +149,14 @@ magpie manages the plugin's Doubao Cookie. Only `sessionid` or `sessionid_ss` is
 | `DOUBAO_DEFAULT_TARGET_LANG` | No | `zh` |
 | `DOUBAO_DEFAULT_SCENE` | No | `2`, range 1–6 |
 | `DOUBAO_MAX_CONCURRENCY` | No | `4`, range 1–4 |
+| `HY_MAX_CONCURRENCY` | No | `6`, Hy unit concurrency, range 1–6 |
 | `HY_DEFAULT_TARGET_LANG` | No | `zh`; Hy's separate fallback target language |
 
 Both `/v1/chat/completions` and `/v1/models` require `API_KEY`. Hy-only deployments need no Doubao Cookie but still require the Worker API Key. See `worker/wrangler.jsonc` and `worker/.dev.vars.example` for configuration defaults.
 
 ## Errors and troubleshooting
 
-Failures use an OpenAI-style JSON envelope with a stable `error.code`. Common statuses: `400` for invalid requests, unsupported features or target languages; `401` for expired plugin credentials or an invalid Worker key; `404` for an unknown model or route; `413` for oversized input; `429` for upstream limits; `499` for client cancellation; `502` for upstream failures; `503` for Worker configuration errors; `504` for upstream timeouts. The plugin adds `X-Magpie-Sign-In: expired` for expired credentials. Doubao defaults to one retry on 5xx/network failure (fixed at one in the Worker). Hy retries network/5xx once and reauthenticates once on 401/403; 429 is not retried. Worker error responses include `x-request-id`.
+Failures use an OpenAI-style JSON envelope with a stable `error.code`. Common statuses: `400` for invalid requests, unsupported features or target languages; `401` for expired plugin credentials or an invalid Worker key; `404` for an unknown model or route; `413` for oversized input; `429` for upstream limits; `499` for client cancellation; `502` for upstream failures; `503` for Worker configuration errors; `504` for upstream timeouts. The plugin adds `X-Magpie-Sign-In: expired` for expired credentials. Doubao defaults to one retry on 5xx/network failure (fixed at one in the Worker). Hy retries network/5xx once and reauthenticates once on 401/403; a 429 is retried up to 3 times with jittered backoff by the process-wide throttle, then returned as 429 with `Retry-After`. Doubao retries a plain HTTP 429 up to 2 times through the same mechanism; its risk-control quota codes are never retried. Worker error responses include `x-request-id`.
 
 | Symptom | Check first |
 | --- | --- |
@@ -163,7 +164,7 @@ Failures use an OpenAI-style JSON envelope with a stable `error.code`. Common st
 | `400` / `404` | Use a plain-text Chat Completions template, valid `target_lang` and a listed model; avoid duplicating `/v1` in the Worker Base URL |
 | `401` | Reauthenticate expired plugin identities; for Worker, compare Bearer key with the deployed Secret, not the Doubao Cookie |
 | `413` | Check text length, line/cue size, unit and batch counts, and request bytes; splitting content does not automatically bypass per-request limits |
-| `429` / `502` / `504` | Reduce concurrency/frequency and check upstream availability; do not retry `429` indefinitely |
+| `429` / `502` / `504` | Reduce concurrency/frequency and check upstream availability; do not retry `429` indefinitely (the Hy plugin already retries 3 times with backoff and a plain Doubao 429 twice; Doubao's risk-control quota 429 is never retried) |
 | Worker `503` or healthy process but failed translation | Check the current Worker name and Secrets/vars; `/health` does not probe upstreams, so test the selected model separately |
 | `499` or SSE with no immediate content | `499` means client cancellation; SSE waits for the entire translation, so inspect client timeouts rather than assuming live streaming |
 

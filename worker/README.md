@@ -89,6 +89,7 @@ npm run dev
 | `DOUBAO_DEFAULT_TARGET_LANG` | 否 | `zh`，Doubao 默认目标语言 |
 | `DOUBAO_DEFAULT_SCENE` | 否 | `2`，Doubao 场景，范围 1–6 |
 | `DOUBAO_MAX_CONCURRENCY` | 否 | `4`，Doubao 批次并发，范围 1–4 |
+| `HY_MAX_CONCURRENCY` | 否 | `6`，Hy 翻译单元并发，范围 1–6 |
 | `HY_DEFAULT_TARGET_LANG` | 否 | Hy 默认目标语言为 `zh`；未设置时 Hy 不继承 Doubao 的语言变量 |
 
 通过 `x-doubao-scene` 设置请求的 Doubao 场景，否则读取 `DOUBAO_DEFAULT_SCENE`；Worker 不读取正文中的 `doubao_scene`。缺失或无效的 `API_KEY`、缺失的 Doubao Cookie 返回 `503 configuration_error`；实际被选用的默认目标语言若无效，则返回 `400`。Hy 的目标语言优先使用请求显式值，其次是提示/上下文，最后回退到 `HY_DEFAULT_TARGET_LANG` 或 `zh`；不支持的显式 Hy 语言返回 `400` 并列出可用代码。
@@ -143,13 +144,13 @@ curl -N "$WORKER_URL/v1/chat/completions" \
 
 超出请求、正文、单元或批次限制时以 `413 request_too_large` 返回。Hy 上游每次只接收一个非空行单元；Hy 的 `%%` 与空白行会由本地代码保留，不会把相邻字幕句子拼接后送往上游。Doubao 字幕模式中仅 cue 边界留在本地，cue 内换行、空行会发送上游。Doubao `subtitle-context` 的拼接收束阈值是 800 字符。
 
-Worker 的单次翻译调用期限为 45 秒、整次翻译期限为 90 秒；Hy 匿名登录另有 10 秒期限。Doubao 批次并发由环境变量设置，Hy 翻译单元并发固定为 4。`/health` 只检查 Worker 进程，不验证这些上游服务可用性。
+Worker 的单次翻译调用期限为 45 秒、整次翻译期限为 90 秒；Hy 匿名登录另有 10 秒期限。Doubao 批次并发由 `DOUBAO_MAX_CONCURRENCY` 设置，Hy 翻译单元并发由 `HY_MAX_CONCURRENCY` 设置（1–6，默认 6）；Hy 与 Doubao 各有一个同一 isolate 内共享的节流器，控制在途上限与 429 退避（Hy 另有 100 ms 起步间隔和短文本缓存）。`/health` 只检查 Worker 进程，不验证这些上游服务可用性。
 
 ## 错误与重试
 
 错误采用 OpenAI 风格 JSON 信封，包含 `error.code`；Worker 响应附带 `x-request-id`。常见状态码：`400` 请求、语言或功能不受支持；`401` API Key 错误；`404` 未知路径/模型；`405` 方法不支持；`413` 请求超限；`429` 上游限流；`499` 请求取消；`502` 上游错误；`503` Worker 配置错误；`504` 请求超时。
 
-网络失败与上游 5xx 最多重试一次。Hy 遇到 401/403 时会重新匿名登录并重试一次；429 不重试。Worker 会在 API 响应中提供 CORS 头，预检允许 `authorization`、`content-type`、`x-api-key`、`x-doubao-target-lang`、`x-doubao-scene`、`x-doubao-context-mode`，并暴露 `retry-after` 与 `x-request-id`。
+网络失败与上游 5xx 最多重试一次。Hy 遇到 401/403 时会重新匿名登录并重试一次；Hy 的 429 由节流器退避重试最多 3 次，仍失败则返回 429 并带 `Retry-After`；Doubao 的普通 429 同样退避重试最多 2 次，其风控配额码（`upstream_quota_exceeded`）不重试。Worker 会在 API 响应中提供 CORS 头，预检允许 `authorization`、`content-type`、`x-api-key`、`x-doubao-target-lang`、`x-doubao-scene`、`x-doubao-context-mode`，并暴露 `retry-after` 与 `x-request-id`。
 
 | 现象 | 优先检查 |
 | --- | --- |

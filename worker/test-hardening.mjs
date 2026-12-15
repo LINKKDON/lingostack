@@ -8,6 +8,10 @@ const env = {
 };
 
 const originalFetch = globalThis.fetch;
+// A fresh bundle instance has its own Doubao throttle, so a case that provokes a
+// 429 pause cannot slow the cases after it.
+const freshWorker = async (tag) => (await import(`./worker.js?${tag}`)).default;
+let callSeq = 0;
 let calls = 0;
 let pass = 0;
 let fail = 0;
@@ -55,7 +59,9 @@ async function call(content, options = {}) {
             })),
     },
   );
-  const response = await worker.fetch(request, options.env ?? env);
+  // A fresh bundle per call: the isolate-wide memo would otherwise answer a repeated text from cache.
+  const target = options.worker ?? (await freshWorker(`call-${++callSeq}`));
+  const response = await target.fetch(request, options.env ?? env);
   const text = await response.text();
   let json;
   try {
@@ -139,17 +145,17 @@ globalThis.fetch = async (_url, init) => {
   if (calls === 1) {
     return new Response("limited", {
       status: 429,
-      headers: { "retry-after": "7" },
+      headers: { "retry-after": "30" },
     });
   }
-  throw new Error("429 must not be retried");
+  throw new Error("a Retry-After beyond the backoff ceiling must not be waited out");
 };
-result = await call("Translate into Chinese:\nhello");
+result = await call("Translate into Chinese:\nhello", { worker: await freshWorker("retry-after-30") });
 check(
-  "429 uses rate_limit_error and propagates Retry-After",
+  "429 uses rate_limit_error and propagates a long Retry-After without retrying",
   result.status === 429 &&
     result.json?.error?.type === "rate_limit_error" &&
-    result.headers.get("retry-after") === "7" &&
+    result.headers.get("retry-after") === "30" &&
     calls === 1,
   JSON.stringify({
     status: result.status,
@@ -597,7 +603,7 @@ for (const mode of ["subtitle", "subtitle-context"]) {
   );
 }
 
-// Cues that repeat identical text must not collapse into one another.
+// Identical cues stay three separate units in the output; the memo sends the text upstream once, so all three share its translation.
 globalThis.fetch = async (_url, init) => {
   const body = JSON.parse(init.body);
   return upstream(
@@ -610,7 +616,7 @@ result = await call("Translate to Chinese:\nSame.\n\n%%\n\nSame.\n\n%%\n\nSame."
 check(
   "duplicate cues stay separate units",
   result.status === 200 &&
-    result.json?.choices?.[0]?.message?.content === "第1条\n\n%%\n\n第2条\n\n%%\n\n第3条",
+    result.json?.choices?.[0]?.message?.content === "第1条\n\n%%\n\n第1条\n\n%%\n\n第1条",
   JSON.stringify({ status: result.status, body: result.json }),
 );
 
@@ -679,23 +685,27 @@ globalThis.fetch = async () =>
     status: 429,
     headers: { "retry-after": "not-a-valid-retry-after" },
   });
-result = await call("Translate to Chinese:\nhello");
+// An unusable header carries no pacing hint: the throttle backs off on its own,
+// then answers with its own numeric Retry-After, never the garbage value.
+result = await call("Translate to Chinese:\nhello", { worker: await freshWorker("retry-after-invalid") });
 check(
-  "invalid Retry-After is not propagated",
-  result.status === 429 && result.headers.get("retry-after") === null,
+  "invalid Retry-After is not propagated; a synthesized one is returned",
+  result.status === 429 && /^\d+$/.test(result.headers.get("retry-after") ?? ""),
   JSON.stringify({ status: result.status, headers: Object.fromEntries(result.headers) }),
 );
 
+// An HTTP-date a minute ahead is read as 60 s: beyond the ceiling, so it is passed
+// on at once (as delta-seconds) instead of being waited out.
 globalThis.fetch = async () =>
   new Response("limited", {
     status: 429,
-    headers: { "retry-after": "Wed, 21 Oct 2026 07:28:00 GMT" },
+    headers: { "retry-after": new Date(Date.now() + 61_000).toUTCString() },
   });
-result = await call("Translate to Chinese:\nhello");
+result = await call("Translate to Chinese:\nhello", { worker: await freshWorker("retry-after-date") });
 check(
-  "HTTP-date Retry-After is propagated",
+  "HTTP-date Retry-After is propagated as seconds",
   result.status === 429 &&
-    result.headers.get("retry-after") === "Wed, 21 Oct 2026 07:28:00 GMT",
+    Number(result.headers.get("retry-after")) >= 55,
   JSON.stringify({ status: result.status, headers: Object.fromEntries(result.headers) }),
 );
 
@@ -734,7 +744,9 @@ globalThis.fetch = async (_url, init) => {
   throw init.signal.reason;
 };
 const originalTimeout = AbortSignal.timeout;
-AbortSignal.timeout = () => AbortSignal.abort();
+// Only the per-request timeout fires at once; the overall timeout keeps its real
+// clock, so the request still reaches the upstream and the timeout is observed there.
+AbortSignal.timeout = (ms) => (ms === 45_000 ? AbortSignal.abort() : originalTimeout(ms));
 try {
   result = await call("Translate to Chinese:\nhello");
   check(
@@ -1227,8 +1239,7 @@ function escapedBody(lines) {
   );
 }
 
-const cjkLine = "翻".repeat(100);
-const legal = escapedBody(Array.from({ length: 198 }, () => cjkLine));
+const legal = escapedBody(Array.from({ length: 198 }, (_, i) => "翻".repeat(99) + String.fromCharCode(0x4e00 + i))); // distinct lines: identical ones are sent upstream once
 calls = 0;
 globalThis.fetch = async (_url, init) => {
   calls += 1;
@@ -1245,7 +1256,7 @@ check(
 // Exactly 20,000 UTF-16 code units, including surrogate pairs: 199 CJK lines of
 // 99 (19,701) + 199 newlines + 50 emoji (100 units) = 20,000. The escaped body
 // is ~119 KB, which the old 64 KiB ceiling refused.
-const exactUnits = Array.from({ length: 199 }, () => "翻".repeat(99));
+const exactUnits = Array.from({ length: 199 }, (_, i) => "翻".repeat(98) + String.fromCharCode(0x4e00 + i));
 exactUnits.push("😀".repeat(50));
 const exactText = exactUnits.join("\n");
 const exact = JSON.stringify({ model: "doubao-translation", messages: [{ role: "user", content: exactText }] })
@@ -1263,7 +1274,7 @@ check(
   JSON.stringify({ status: result.status, calls, units: exactText.length, bytes: exact.length }),
 );
 
-const oversized = escapedBody(Array.from({ length: 201 }, () => cjkLine));
+const oversized = escapedBody(Array.from({ length: 201 }, (_, i) => "翻".repeat(99) + String.fromCharCode(0x4e00 + i)));
 calls = 0;
 result = await call("", { body: oversized });
 check(
@@ -1392,14 +1403,19 @@ check(
 );
 
 // Generated-bundle runtime boundaries: source-only tests must not hide a stale build.
+// The shared Worker has no cached Hy login (each call() uses a fresh bundle), so these stubs must answer it.
+const withHyLogin = (stub) => async (url, init) => String(url).endsWith("/api/login/anon") ? Response.json({ userId: "hy-user", token: "hy-token", maxAge: 3600 }) : stub(url, init);
 const hyBody = (content) => JSON.stringify({ model: "hy-translation", messages: [{ role: "user", content }] });
 for (const [label, stub, expectedStatus, expectedCode] of [
   ["300 KiB final output", async () => Response.json({ translated_text: "x".repeat(300 * 1024) }), 502, "upstream_stream_error"],
   ["raw upstream overflow", async () => new Response("x".repeat(512 * 1024 + 1), { headers: { "content-type": "text/event-stream" } }), 502, "upstream_stream_error"],
   ["upstream timeout", async () => { throw new DOMException("timeout", "TimeoutError"); }, 504, "upstream_timeout"],
 ]) {
-  globalThis.fetch = stub;
-  result = await call("hello", { body: hyBody("hello"), env: noCookieEnv });
+  globalThis.fetch = withHyLogin(stub);
+  // A distinct text per case: the isolate-wide Hy memo would otherwise answer a
+  // repeated "hello" from cache and never reach the stubbed upstream.
+  const unit = `hello ${label}`;
+  result = await call(unit, { worker, body: hyBody(unit), env: noCookieEnv });
   check(`Hy bundled ${label} maps to ${expectedStatus}`, result.status === expectedStatus && result.json?.error?.code === expectedCode,
     JSON.stringify({ status: result.status, body: result.json }));
 }
@@ -1415,12 +1431,73 @@ const hyCancelled = await worker.fetch(new Request("https://worker.example/v1/ch
 check("Hy bundled pre-cancel is 499 before upstream", hyCancelled.status === 499 && (await hyCancelled.json()).error?.code === "request_cancelled" && calls === 0);
 let hyTarget;
 globalThis.fetch = async (_url, init) => {
+  if (String(_url).endsWith("/api/login/anon")) return Response.json({ userId: "hy-user", token: "hy-token", maxAge: 3600 });
   const body = JSON.parse(init.body);
   hyTarget = body.target_language;
   return Response.json({ translated_text: "ok" });
 };
-result = await call("Translate from Cantonese into English:\nhello", { body: hyBody("Translate from Cantonese into English:\nhello"), env: noCookieEnv });
+result = await call("Translate from Cantonese into English:\nhello", { worker, body: hyBody("Translate from Cantonese into English:\nhello"), env: noCookieEnv });
 check("Hy bundled directed language uses the target capture", result.status === 200 && hyTarget === "en", JSON.stringify({ status: result.status, hyTarget }));
+
+// --- HY_MAX_CONCURRENCY: parsing, default, and the effect on in-flight upstream calls ---
+{
+  const savedFetch = globalThis.fetch;
+  const hyEnv = { ...env, DOUBAO_SESSION_ID: "" };
+  const hyUnits = (n) => Array.from({ length: n }, (_, i) => `hello unit ${i + 1}`).join("\n%%\n");
+  const hyRequest = (content) => JSON.stringify({ model: "hy-translation", messages: [{ role: "user", content }] });
+  let hyDelayMs = 0;
+  let hyUpstreamCalls = 0;
+  let hyActive = 0;
+  let hyPeak = 0;
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    hyUpstreamCalls += 1;
+    if (target.endsWith("/api/login/anon")) return Response.json({ userId: "hy-user", token: "hy-test-token", maxAge: 3600 });
+    if (target.endsWith("/api/v1/translate")) {
+      hyActive += 1;
+      hyPeak = Math.max(hyPeak, hyActive);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, hyDelayMs));
+        return Response.json({ translated_text: `译:${JSON.parse(init.body).source_text}` });
+      } finally {
+        hyActive -= 1;
+      }
+    }
+    return new Response("unexpected", { status: 500 });
+  };
+  // Each call() builds a fresh bundle, so the Hy throttle and memo start empty every time.
+  const hyRun = async (extraEnv, units = 1) => {
+    hyUpstreamCalls = 0;
+    hyActive = 0;
+    hyPeak = 0;
+    return call("hello", { env: { ...hyEnv, ...extraEnv }, body: hyRequest(hyUnits(units)) });
+  };
+
+  for (const value of [undefined, "", "1", "3", "6"]) {
+    result = await hyRun(value === undefined ? {} : { HY_MAX_CONCURRENCY: value });
+    check(`HY_MAX_CONCURRENCY ${JSON.stringify(value)} is accepted`, result.status === 200, JSON.stringify({ status: result.status, body: result.json }));
+  }
+  for (const value of ["0", "7", "-1", "abc", "3.5", " ", "Infinity"]) {
+    result = await hyRun({ HY_MAX_CONCURRENCY: value });
+    check(
+      `HY_MAX_CONCURRENCY ${JSON.stringify(value)} is a 503 configuration_error before any upstream call`,
+      result.status === 503 && result.json?.error?.code === "configuration_error" && hyUpstreamCalls === 0,
+      JSON.stringify({ status: result.status, body: result.json, hyUpstreamCalls }),
+    );
+  }
+  hyDelayMs = 600;
+  result = await hyRun({ HY_MAX_CONCURRENCY: "2" }, 6);
+  check("HY_MAX_CONCURRENCY=2 keeps at most 2 Hy units in flight", result.status === 200 && hyPeak === 2, JSON.stringify({ status: result.status, hyPeak }));
+  result = await hyRun({}, 6);
+  check("Without HY_MAX_CONCURRENCY Hy runs several units at once", result.status === 200 && hyPeak >= 4, JSON.stringify({ status: result.status, hyPeak }));
+  hyDelayMs = 0;
+  result = await hyRun({ DOUBAO_MAX_CONCURRENCY: "abc" });
+  check("An invalid DOUBAO_MAX_CONCURRENCY does not affect Hy", result.status === 200, JSON.stringify({ status: result.status, body: result.json }));
+  echoCalls();
+  result = await call("hello", { env: { ...env, HY_MAX_CONCURRENCY: "abc" } });
+  check("An invalid HY_MAX_CONCURRENCY does not affect Doubao", result.status === 200 && calls === 1, JSON.stringify({ status: result.status, calls, body: result.json }));
+  globalThis.fetch = savedFetch;
+}
 globalThis.fetch = async () => upstream([{ index: 0, res: "x".repeat(256 * 1024) }]);
 result = await call("hello\n%%\n");
 check("Doubao bundled final output includes preserved separators", result.status === 502 && result.json?.error?.code === "upstream_stream_error", JSON.stringify({ status: result.status }));

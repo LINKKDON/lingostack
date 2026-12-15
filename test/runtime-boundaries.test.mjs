@@ -1,11 +1,25 @@
-import { test } from "node:test";
+import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readAdaptedRequest, waitWithSignal } from "../src/plugin-kit.mjs";
 import { fetchAccountInfo } from "../src/doubao.mjs";
 import { createHyAuth, translateSegment } from "../src/hy/upstream.mjs";
 import { translateHyText } from "../src/hy/plugin.mjs";
 import { LIMITS } from "../src/limits.mjs";
+import { sharedMemo } from "../src/hy/memo.mjs";
+import { sharedThrottle } from "../src/hy/throttle.mjs";
+import { sharedDoubaoThrottle } from "../src/doubao-throttle.mjs";
+
+// The Hy memo and throttle are process-wide: a 429 in one test must not pause
+// or pre-fill the next, and retries must take milliseconds, not seconds.
+beforeEach(() => {
+  sharedDoubaoMemo.reset();
+  sharedMemo.reset();
+  sharedThrottle.reset();
+  sharedThrottle.configure({ minIntervalMs: 0, backoffBaseMs: 1, backoffMaxMs: 5, recoverMs: 20 });
+  sharedDoubaoThrottle.reset();
+});
 import worker from "../worker/src/worker-entry.mjs";
+import { sharedDoubaoMemo } from "../src/doubao-memo.mjs";
 
 const encoder = new TextEncoder();
 const credentials = { userId: "user", token: "token" };
@@ -257,12 +271,19 @@ test("Hy counts padding and separators against its 40k input limit before upstre
 });
 
 test("Hy pool preserves first failure, cancels siblings and dispatches no more units", async () => {
-  let calls = 0;
+  // Head-room for the adaptive cap: every 429 lowers it by one, and unit "b"
+  // deliberately holds its slot until it is cancelled.
+  sharedThrottle.configure({ inflight: 8 });
+  // Unit "a" is rate limited on every attempt: the shared throttle retries it
+  // (first call plus `hyRateLimitRetries`) and only then does the 429 surface.
+  // Meanwhile "b" stays in flight and must be cancelled; "c"-"e" never start.
+  const sent = [];
   let cancelled = 0;
   const gate = deferred();
   await withFetch(async (_url, init) => {
-    calls += 1;
-    if (calls === 1) { await gate.promise; return new Response("rate limited", { status: 429 }); }
+    const unit = JSON.parse(init.body).source_text;
+    sent.push(unit);
+    if (unit === "a") { await gate.promise; return new Response("rate limited", { status: 429 }); }
     gate.resolve();
     return new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => {
       cancelled += 1; reject(init.signal.reason);
@@ -271,8 +292,38 @@ test("Hy pool preserves first failure, cancels siblings and dispatches no more u
     await assert.rejects(translateHyText({ text: "a\nb\nc\nd\ne", target: "zh", auth, options }),
       (error) => error.status === 429 && error.code === "upstream_rate_limited");
   });
-  assert.equal(calls, 2);
+  assert.equal(sent.filter((unit) => unit === "a").length, 1 + LIMITS.hyRateLimitRetries);
+  assert.deepEqual([...new Set(sent)].sort(), ["a", "b"]);
   assert.equal(cancelled, 1);
+});
+
+test("Hy retries a rate-limited unit without failing its siblings", async () => {
+  const attempts = new Map();
+  await withFetch(async (_url, init) => {
+    const unit = JSON.parse(init.body).source_text;
+    const count = (attempts.get(unit) ?? 0) + 1;
+    attempts.set(unit, count);
+    if (unit === "b" && count <= 2) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
+    return Response.json({ translated_text: `译${unit}` });
+  }, async () => {
+    const out = await translateHyText({ text: "a\nb\nc", target: "zh", auth, options });
+    assert.equal(out, "译a\n译b\n译c");
+  });
+  assert.equal(attempts.get("a"), 1);
+  assert.equal(attempts.get("b"), 3);
+  assert.equal(attempts.get("c"), 1);
+});
+
+test("Hy sends a repeated short unit upstream once", async () => {
+  let calls = 0;
+  await withFetch(async () => {
+    calls += 1;
+    return Response.json({ translated_text: "确定" });
+  }, async () => {
+    const out = await translateHyText({ text: "OK\nOK\nOK", target: "zh", auth, options });
+    assert.equal(out, "确定\n确定\n确定");
+  });
+  assert.equal(calls, 1);
 });
 
 test("Hy enforces cumulative UTF-8 output budget before rendering", async () => {
@@ -287,6 +338,8 @@ test("Hy enforces cumulative UTF-8 output budget before rendering", async () => 
 });
 
 test("Worker Doubao cancels siblings and preserves the first batch failure", async () => {
+  // This case is about cancellation, not retry: a 429 must fail the request at once.
+  sharedDoubaoThrottle.configure({ retries: 0 });
   const gate = deferred();
   let calls = 0;
   let cancelled = 0;
@@ -300,7 +353,7 @@ test("Worker Doubao cancels siblings and preserves the first batch failure", asy
   }, async () => {
     const request = new Request("https://fixture.invalid/v1/chat/completions", {
       method: "POST", headers: { authorization: `Bearer ${env.API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({ messages: [{ role: "user", content: Array(101).fill("hello").join("\n") }] }),
+      body: JSON.stringify({ messages: [{ role: "user", content: Array.from({ length: 101 }, (_, i) => `hello ${i}`).join("\n") }] }),
     });
     const response = await worker.fetch(request, { ...env, DOUBAO_MAX_CONCURRENCY: "2" });
     assert.equal(response.status, 429);

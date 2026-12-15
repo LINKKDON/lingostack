@@ -26,6 +26,7 @@ import {
 } from "../../src/units.mjs";
 import { ServiceError, abortError, errorPayload } from "../../src/errors.mjs";
 import { readBoundedText } from "../../src/plugin-kit.mjs";
+import { translateTexts } from "../../src/doubao-translate.mjs";
 import { LIMITS } from "../../src/limits.mjs";
 import { MODEL_ID as HY_MODEL, resolveHyTarget, translateHyText } from "../../src/hy/plugin.mjs";
 import { createHyAuth } from "../../src/hy/upstream.mjs";
@@ -156,13 +157,24 @@ function resolveScene(request, env) {
   }
 }
 
-/** `DOUBAO_MAX_CONCURRENCY`, clamped to 1-4. */
+/** `DOUBAO_MAX_CONCURRENCY`: unset means the default; anything but an integer from 1 to 4 is a 503. */
 function resolveConcurrency(env) {
   const raw = env.DOUBAO_MAX_CONCURRENCY;
   if (raw == null || raw === "") return DEFAULT_CONCURRENCY;
   const value = Number(raw);
   if (!Number.isInteger(value) || value < 1 || value > LIMITS.maxConcurrency) {
     fail(`DOUBAO_MAX_CONCURRENCY must be an integer from 1 to ${LIMITS.maxConcurrency}.`, "configuration_error", 503);
+  }
+  return value;
+}
+
+/** `HY_MAX_CONCURRENCY`: unset means the Hy default; anything but an integer from 1 to the Hy in-flight cap is a 503. */
+function resolveHyConcurrency(env) {
+  const raw = env.HY_MAX_CONCURRENCY;
+  if (raw == null || raw === "") return LIMITS.hyDefaultConcurrency;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > LIMITS.hyInflight) {
+    fail(`HY_MAX_CONCURRENCY must be an integer from 1 to ${LIMITS.hyInflight}.`, "configuration_error", 503);
   }
   return value;
 }
@@ -283,7 +295,7 @@ function planRequest(body, request, env) {
     if (line.length > MAX_UNIT_CHARS) fail("A translation unit exceeds 10,000 characters.", "request_too_large", 413);
   }
   const batches = planBatches(lines, { size: MAX_BATCH_ITEMS, chars: MAX_BATCH_CHARS, maxBatches: MAX_BATCHES });
-  return { target, segments, nodes, stitched, batches };
+  return { target, segments, nodes, stitched, batches, lines };
 }
 
 /** One anonymous Hy client per isolate: its token is reused until it expires. */
@@ -339,7 +351,7 @@ async function handleHyRequest(body, request, env, requestId) {
     target,
     auth: hyAuth(),
     options: {
-      maxConcurrency: LIMITS.defaultConcurrency,
+      maxConcurrency: resolveHyConcurrency(env),
       requestTimeoutMs: REQUEST_TIMEOUT_MS,
       totalTimeoutMs: OVERALL_TIMEOUT_MS,
       targetLang: fallback,
@@ -414,42 +426,35 @@ async function handleRequest(request, env, requestId) {
   const model = resolveModelId(body.model);
 
   const scene = resolveScene(request, env);
-  const { target, segments, nodes, stitched, batches } = planRequest(body, request, env);
+  // `planRequest` has already checked the full list against the batch ceiling.
+  const { target, segments, nodes, stitched, lines } = planRequest(body, request, env);
 
   const overallTimeout = AbortSignal.timeout(OVERALL_TIMEOUT_MS);
   const concurrency = resolveConcurrency(env);
-  const results = [];
-  const stop = new AbortController();
-  let outputBytes = 0;
-  let firstError = null;
-  for (let offset = 0; offset < batches.length; offset += concurrency) {
-    request.signal.throwIfAborted();
-    const group = await Promise.all(
-      batches.slice(offset, offset + concurrency).map(async (batch) => {
-        try {
-          return await translateBatchCore({
-            texts: batch,
-            target,
-            engine: model.service,
-            scene,
-            cookie,
-            requestSignal: request.signal,
-            signal: AbortSignal.any([overallTimeout, request.signal, stop.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
-          });
-        } catch (error) {
-          if (!firstError) { firstError = error; stop.abort(error); }
-          return [];
-        }
+  // Same memo, pool and pacing as the plugin (`src/doubao-translate.mjs`); the
+  // per-attempt timeout starts when a call is sent, not while it waits in the queue.
+  const results = await translateTexts({
+    texts: lines,
+    engine: model.service,
+    target,
+    scene,
+    concurrency,
+    signal: AbortSignal.any([overallTimeout, request.signal]),
+    send: (batch, queued) =>
+      translateBatchCore({
+        texts: batch,
+        target,
+        engine: model.service,
+        scene,
+        cookie,
+        requestSignal: request.signal,
+        signal: AbortSignal.any([queued, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
       }),
-    );
-    if (firstError) throw firstError;
-    for (const batchResults of group) {
-      for (const translation of batchResults) {
-        outputBytes += ENCODER.encode(translation).byteLength;
-        if (outputBytes > MAX_RESPONSE_BYTES) fail("Translation output is too large.", "upstream_stream_error", 502);
-        results.push(translation);
-      }
-    }
+  });
+  let outputBytes = 0;
+  for (const translation of results) {
+    outputBytes += ENCODER.encode(translation).byteLength;
+    if (outputBytes > MAX_RESPONSE_BYTES) fail("Translation output is too large.", "upstream_stream_error", 502);
   }
 
   const content = stitched ? rebuildCues(nodes, results) : rebuild(segments, results);

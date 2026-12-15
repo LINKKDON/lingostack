@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Doubao 新增 isolate 内短文本去重与缓存（≤1000 字符、30 分钟、最多 1000 条，只在内存中），详见根目录更新记录。
+- 新增环境变量 `HY_MAX_CONCURRENCY`（整数 1–6，默认 6，无效返回 `503 configuration_error`），Hy 翻译单元并发不再固定为 4；Hy 在途上限同步提高到 6。
+- Hy 新增 isolate 内共享的节流与合并（在途上限 6、起步间隔 100 ms、429 退避重试最多 3 次，耗尽后返回带 `Retry-After` 的 429），详见根目录更新记录。`check-size.mjs` 上限由 45,000 放宽到 **50,000 字节**（自设自律线），当前 49883 B（余量 117 B）。Doubao 批次改用共享的 `src/batch-pool.mjs` 与节流器。
 - Doubao 主模型、默认值与目录统一为 `doubao-translation`，Worker JSON/SSE 回显此规范名；保留旧输入别名兼容，Hy 主模型仍为 `hy-translation`。
 - 中英文 README 去除品牌变更历史叙述，按「译栈 · LingoStack」介绍当前项目；同步部署配置、升级切流及文档链接。
 - 修复模型别名读取继承属性的问题；原型属性名称及其 provider 前缀变体返回 `404 / model_not_found`，不触发上游请求。

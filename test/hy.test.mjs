@@ -1,22 +1,38 @@
+import { LIMITS } from "../src/limits.mjs";
 // Hy (腾讯混元翻译) provider: language mapping, anonymous auth, upstream SSE,
 // and the end-to-end path through the plugin's `loader.fetch`.
 //
 // No network: every test installs a stub as `globalThis.fetch`.
 
-import { test } from "node:test";
+import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 
 import { HyTranslatePlugin, HY_BASE_URL, HY_PROVIDER } from "../src/hy/plugin.mjs";
 import { createHyAuth, feedSse, createSseState, translateSegment } from "../src/hy/upstream.mjs";
 import { HY_LANGS, toHyLang } from "../src/hy/langs.mjs";
+import { sharedMemo } from "../src/hy/memo.mjs";
+import { sharedThrottle } from "../src/hy/throttle.mjs";
 import { DoubaoTranslatePlugin } from "../src/index.mjs";
 import { collectTexts, planBatches, rebuild, splitUnits } from "../src/units.mjs";
+import { sharedDoubaoMemo } from "../src/doubao-memo.mjs";
 
 /* ------------------------------------------------------------------ setup */
 
 const ORIGIN = new URL(HY_BASE_URL).origin;
 
+// The throttle and memo are process-wide singletons: reset them per test, and
+// shrink the waits so a 429 retry takes milliseconds, not seconds.
+beforeEach(() => {
+  sharedDoubaoMemo.reset();
+  sharedMemo.reset();
+  sharedThrottle.reset();
+  sharedThrottle.configure({ minIntervalMs: 0, backoffBaseMs: 1, backoffMaxMs: 5, recoverMs: 20 });
+});
+
 function withFetch(stub, fn) {
+  // Each call starts from an empty memo: these tests send the same text again
+  // and expect to see it reach the (stubbed) upstream every time.
+  sharedMemo.clear(); sharedDoubaoMemo.reset();
   const original = globalThis.fetch;
   globalThis.fetch = stub;
   return Promise.resolve()
@@ -302,7 +318,10 @@ test("transport: one retry on a 5xx or a network failure, none on 429", async ()
     },
   );
   assert.equal(limited.status, 429);
-  assert.equal(calls.length, 1);
+  // The transport itself never retries a 429; the shared throttle does: the
+  // first call plus `hyRateLimitRetries` (3) retries, then the 429 surfaces.
+  assert.equal(calls.length, 4);
+  assert.ok(limited.headers.get("retry-after"));
 });
 
 test("model ids: the alias is accepted and echoed back", async () => {
@@ -334,7 +353,7 @@ test("options: Hy reads namespaced keys and never the Doubao ones", async () => 
   const hy = await HyTranslatePlugin({}, shared);
   assert.equal(doubao.auth.maxConcurrency, 1);
   // The plain names belong to Doubao; Hy keeps its own defaults.
-  assert.equal(hy.auth.maxConcurrency, 4);
+  assert.equal(hy.auth.maxConcurrency, LIMITS.hyDefaultConcurrency);
   const own = await HyTranslatePlugin({}, { hyMaxConcurrency: 3, hyTargetLang: "yue" });
   assert.equal(own.auth.maxConcurrency, 3);
   const wide = await HyTranslatePlugin({}, { hyMaxConcurrency: 16 });
@@ -342,7 +361,7 @@ test("options: Hy reads namespaced keys and never the Doubao ones", async () => 
   // Out of range falls back rather than throwing: the host awaits every
   // provider in one loop, so a throw here would drop both of them.
   const tooWide = await HyTranslatePlugin({}, { hyMaxConcurrency: 17 });
-  assert.equal(tooWide.auth.maxConcurrency, 4);
+  assert.equal(tooWide.auth.maxConcurrency, LIMITS.hyDefaultConcurrency);
 });
 
 test("a bad package option cannot throw at construction time", async () => {
@@ -643,4 +662,9 @@ test("a request to a foreign origin is refused before any login", async () => {
   assert.equal(response.status, 400);
   assert.equal(calls, 0);
   assert.equal(new URL(HY_BASE_URL).origin, ORIGIN);
+});
+
+test("Hy default concurrency never exceeds the process-wide in-flight cap", () => {
+  assert.ok(LIMITS.hyDefaultConcurrency >= 1);
+  assert.ok(LIMITS.hyDefaultConcurrency <= LIMITS.hyInflight);
 });
