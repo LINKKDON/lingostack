@@ -74,7 +74,7 @@
 - Worker 不支持字段的校验清单比插件短；不要把“兼容 Chat Completions”写成完整支持 OpenAI 能力。
 - Worker 只公开 `/health`、`/v1/models`、`/v1/chat/completions` 与 OPTIONS。`/health` 和 OPTIONS 不鉴权，模型列表与翻译鉴权。
 - 两家插件的数值选项实际属于同一包级对象，Hy 使用 `hy*` 键避免污染豆包；构造期无效数值回落默认，语言校验留在请求期。
-- Worker 超时固定；豆包并发由 `DOUBAO_MAX_CONCURRENCY`（1–4）、Hy 并发由 `HY_MAX_CONCURRENCY`（1–6）调整，具体键与默认值见四份 README。
+- Worker 超时固定；豆包并发由 `DOUBAO_MAX_CONCURRENCY`（1–4）、Hy 并发由 `HY_MAX_CONCURRENCY`（1–8）调整，具体键与默认值见四份 README。
 
 ## 变更验收
 

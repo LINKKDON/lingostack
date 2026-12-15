@@ -258,7 +258,7 @@ test("blank lines and `%%` survive the round trip", () => {
 test("the plugin declares a second provider and keeps Doubao untouched", async () => {
   const plugin = await HyTranslatePlugin({}, {});
   assert.equal(plugin.auth.provider, HY_PROVIDER);
-  assert.equal(plugin.auth.single, true);
+  assert.ok(!plugin.auth.single, "Hy must allow several anonymous keys, so auth.single stays unset");
   const cfg = {};
   await plugin.config(cfg);
   assert.ok(cfg.provider[HY_PROVIDER]);
@@ -667,4 +667,30 @@ test("a request to a foreign origin is refused before any login", async () => {
 test("Hy default concurrency never exceeds the process-wide in-flight cap", () => {
   assert.ok(LIMITS.hyDefaultConcurrency >= 1);
   assert.ok(LIMITS.hyDefaultConcurrency <= LIMITS.hyInflight);
+});
+
+test("each Hy login mints a fresh device id, so several anonymous keys can coexist", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) =>
+    String(url).endsWith("/api/login/anon")
+      ? Response.json({ userId: "u", token: "t", maxAge: 3600 })
+      : new Response("unexpected", { status: 500 });
+  try {
+    const plugin = await HyTranslatePlugin({}, {});
+    const method = plugin.auth.methods[0];
+    const first = await method.authorize({});
+    const second = await method.authorize({});
+    assert.equal(first.type, "success");
+    assert.equal(second.type, "success");
+    assert.notEqual(first.key, second.key);
+    assert.equal(first.metadata.deviceId, first.key);
+    assert.equal(second.metadata.deviceId, second.key);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("Hy in-flight cap is 8 and the default stays 6", () => {
+  assert.equal(LIMITS.hyInflight, 8);
+  assert.equal(LIMITS.hyDefaultConcurrency, 6);
 });

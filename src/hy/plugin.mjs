@@ -304,9 +304,9 @@ export const HyTranslatePlugin = async (_input, rawOptions) => {
 
     auth: {
       provider: HY_PROVIDER,
-      // A re-login must replace the identity, not stack a second anonymous
-      // account: the key *is* the device id.
-      single: true,
+      // Anonymous identities need no account, so the host may hold several and
+      // rotate them through its router. Every login mints a new device id, and the
+      // key *is* that device id; there is deliberately no `single` flag.
       maxConcurrency: options.maxConcurrency,
       methods: [
         {

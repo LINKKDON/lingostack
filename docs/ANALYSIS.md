@@ -42,7 +42,7 @@
 
 ### 2.1 Hy：并发是唯一线性杠杆
 
-上游 `/api/v1/translate` 一次只收一段 `source_text`，没有批量接口，所以吞吐 ≈ `并发 × 单段延迟⁻¹`。当前默认并发 6（`src/limits.mjs` 的 `hyDefaultConcurrency`），进程级在途上限 `hyInflight` 也是 6，起步间隔 100 ms。插件选项 `hyMaxConcurrency` 可选 1–16，Worker 用 `HY_MAX_CONCURRENCY` 调低（1–6）。
+上游 `/api/v1/translate` 一次只收一段 `source_text`，没有批量接口，所以吞吐 ≈ `并发 × 单段延迟⁻¹`。当前默认并发 6（`src/limits.mjs` 的 `hyDefaultConcurrency`），进程级在途上限 `hyInflight` 为 8，起步间隔 100 ms。插件选项 `hyMaxConcurrency` 可选 1–16，Worker 用 `HY_MAX_CONCURRENCY` 调整（1–8）。
 
 已实现：进程级节流（`src/hy/throttle.mjs`：429 带抖动的退避重试最多 3 次，自适应降档与恢复）、短文本合并与缓存（`src/hy/memo.mjs`）。
 
@@ -53,7 +53,7 @@
 - 8 路 + 100 ms：约 26.8 s，无 429。
 - 8 路且去掉起步间隔：约 28.6 s，出现 3 次 429（退避重试后全部成功）。
 
-上限定为 6 的依据：100 ms 起步间隔把 256 次调用的耗时下限压在约 26 s，6 路已接近该下限，再提高收益很小。429 只在去掉起步间隔后出现，不是定上限的直接依据。
+默认值定为 6 的依据：100 ms 起步间隔把 256 次调用的耗时下限压在约 26 s，6 路已接近该下限，再提高收益很小。在途上限放到 8 是维护者的选择，给多个请求或多个密钥同时在途留出余量；8 路 + 100 ms 间隔实测约 26.8 s、无 429，但只测了一次。429 只在去掉起步间隔后出现。
 
 仍可做：
 

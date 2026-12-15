@@ -39,15 +39,16 @@ export const LIMITS = Object.freeze({
   // Hy pacing shared by every request in one process / Worker isolate: requests
   // in flight, spacing between starts, 429 retries and backoff, and the
   // in-memory memo of short repeated units.
-  // 6 in flight is both the default and the ceiling. One live run (one 322-segment
-  // page, 256 upstream calls) took about 42 s at 4, 30 s at 6 and 27 s at 8 with
-  // 100 ms spacing; 8 with no spacing drew 429s. Spacing of 100 ms (10 starts/s)
-  // sets a floor near 26 s, so going past 6 buys little. The adaptive cap steps
-  // down on a 429 and recovers on its own.
+  // Default 6 workers per request; 8 in flight for the whole process. One live run
+  // (one 322-segment page, 256 upstream calls) took about 42 s at 4, 30 s at 6 and
+  // 27 s at 8 with 100 ms spacing and no 429; 8 with no spacing drew 429s. Spacing of
+  // 100 ms (10 starts/s) sets a floor near 26 s, so past 6 a single request gains
+  // little; the cap of 8 leaves room for several requests or keys at once. The
+  // adaptive cap steps down on a 429 and recovers on its own.
   // `hyInflight` caps every Hy request in the process together. One request runs
   // min(hyMaxConcurrency, its unit count) workers, and workers past the cap wait in
   // the throttle. The Worker sets that count with HY_MAX_CONCURRENCY (1 to hyInflight).
-  hyInflight: 6,
+  hyInflight: 8,
   hyDefaultConcurrency: 6,
   hyMinIntervalMs: 100,
   hyRateLimitRetries: 3,

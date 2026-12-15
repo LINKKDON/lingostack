@@ -167,7 +167,7 @@ Numeric settings come from the plugin constructor's second argument, `rawOptions
 | `authTimeoutMs` | `10000` | Integer 1000–120000; Doubao login account-info check |
 | `maxRetries` | `1` | Integer 0–10; shared Doubao network/5xx retry budget |
 | `hyTargetLang` | `hyTargetLang ?? targetLang`, then `zh` | Independent Hy default target; an explicit empty string masks the shared value and then falls back to `zh` |
-| `hyMaxConcurrency` | `6` | Integer 1–16; Hy unit-request concurrency; does not inherit `maxConcurrency`, and is also capped by the process-wide in-flight limit of 6 (in the plugin a larger value is held to 6 by the throttle; in the Worker, `HY_MAX_CONCURRENCY` above 6 returns 503) |
+| `hyMaxConcurrency` | `6` | Integer 1–16; Hy unit-request concurrency; does not inherit `maxConcurrency`, and is also capped by the process-wide in-flight limit of 8 (in the plugin a larger value is held to 8 by the throttle; in the Worker, `HY_MAX_CONCURRENCY` above 8 returns 503) |
 | `hyRequestTimeoutMs` | `60000` | Integer 1000–600000; timeout per Hy unit; does not inherit `requestTimeoutMs` |
 | `hyTotalTimeoutMs` | `300000` | Integer 1000–3600000; total Hy translation timeout; does not inherit `totalTimeoutMs` |
 
@@ -199,10 +199,10 @@ Integers and numeric strings are accepted. Invalid, fractional, or out-of-range 
 | `DOUBAO_DEFAULT_TARGET_LANG` | `zh` | Doubao default target only |
 | `DOUBAO_DEFAULT_SCENE` | `2`; integer 1–6 | Doubao only; validated when not overridden by the request; invalid value produces `503` |
 | `DOUBAO_MAX_CONCURRENCY` | `4`; integer 1–4 | Doubao only; invalid value produces `503`, not clamping |
-| `HY_MAX_CONCURRENCY` | `6`; integer 1–6 | Hy unit concurrency only; invalid value produces `503`, not clamping |
+| `HY_MAX_CONCURRENCY` | `6`; integer 1–8 | Hy unit concurrency only; invalid value produces `503`, not clamping |
 | `HY_DEFAULT_TARGET_LANG` | `zh` | Hy default target only; does not inherit Doubao configuration |
 
-Hy does not need a Doubao Cookie; it generates an anonymous deviceId within the isolate and reuses its token. Hy concurrency is set by `HY_MAX_CONCURRENCY` (integer 1–6, default 6); the Worker has no configurable timeout or `MAX_RETRIES` env option, and assigning those names does not change this implementation. See [Worker configuration](../worker/wrangler.jsonc) and [operations](OPERATIONS.en.md). Cloudflare vars/secrets belong to a specific environment and are not inherited by named environments; see [Cloudflare environments](https://developers.cloudflare.com/workers/wrangler/environments/). Store credentials as secrets, not public vars.
+Hy does not need a Doubao Cookie; it generates an anonymous deviceId within the isolate and reuses its token. Hy concurrency is set by `HY_MAX_CONCURRENCY` (integer 1–8, default 6); the Worker has no configurable timeout or `MAX_RETRIES` env option, and assigning those names does not change this implementation. See [Worker configuration](../worker/wrangler.jsonc) and [operations](OPERATIONS.en.md). Cloudflare vars/secrets belong to a specific environment and are not inherited by named environments; see [Cloudflare environments](https://developers.cloudflare.com/workers/wrangler/environments/). Store credentials as secrets, not public vars.
 
 ### Actual timeouts and retries
 

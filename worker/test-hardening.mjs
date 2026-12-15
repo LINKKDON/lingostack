@@ -1473,11 +1473,11 @@ check("Hy bundled directed language uses the target capture", result.status === 
     return call("hello", { env: { ...hyEnv, ...extraEnv }, body: hyRequest(hyUnits(units)) });
   };
 
-  for (const value of [undefined, "", "1", "3", "6"]) {
+  for (const value of [undefined, "", "1", "3", "6", "8"]) {
     result = await hyRun(value === undefined ? {} : { HY_MAX_CONCURRENCY: value });
     check(`HY_MAX_CONCURRENCY ${JSON.stringify(value)} is accepted`, result.status === 200, JSON.stringify({ status: result.status, body: result.json }));
   }
-  for (const value of ["0", "7", "-1", "abc", "3.5", " ", "Infinity"]) {
+  for (const value of ["0", "9", "-1", "abc", "3.5", " ", "Infinity"]) {
     result = await hyRun({ HY_MAX_CONCURRENCY: value });
     check(
       `HY_MAX_CONCURRENCY ${JSON.stringify(value)} is a 503 configuration_error before any upstream call`,

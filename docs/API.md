@@ -167,7 +167,7 @@ Doubao ID 匹配不区分大小写，接受 `provider/model` 的最后一个 `/`
 | `authTimeoutMs` | `10000` | 整数 1000–120000，Doubao 登录账户信息检查 |
 | `maxRetries` | `1` | 整数 0–10，Doubao 网络/5xx 共享重试预算 |
 | `hyTargetLang` | `hyTargetLang ?? targetLang` 再回退 `zh` | Hy 独立默认目标；显式空串会遮住共享值，然后回退 `zh` |
-| `hyMaxConcurrency` | `6` | 整数 1–16，Hy 单元请求并发；不继承 `maxConcurrency`，且受进程级在途上限 6 约束（插件里设更大的值会被限流器压在 6；Worker 的 `HY_MAX_CONCURRENCY` 大于 6 则返回 503） |
+| `hyMaxConcurrency` | `6` | 整数 1–16，Hy 单元请求并发；不继承 `maxConcurrency`，且受进程级在途上限 8 约束（插件里设更大的值会被限流器压在 8；Worker 的 `HY_MAX_CONCURRENCY` 大于 8 则返回 503） |
 | `hyRequestTimeoutMs` | `60000` | 整数 1000–600000，Hy 每单元超时；不继承 `requestTimeoutMs` |
 | `hyTotalTimeoutMs` | `300000` | 整数 1000–3600000，Hy 翻译总超时；不继承 `totalTimeoutMs` |
 
@@ -199,10 +199,10 @@ Doubao ID 匹配不区分大小写，接受 `provider/model` 的最后一个 `/`
 | `DOUBAO_DEFAULT_TARGET_LANG` | `zh` | 仅 Doubao 默认目标 |
 | `DOUBAO_DEFAULT_SCENE` | `2`，有效整数 1–6 | 仅 Doubao；请求未显式指定时校验，无效 `503` |
 | `DOUBAO_MAX_CONCURRENCY` | `4`，有效整数 1–4 | 仅 Doubao；无效 `503`，不是 clamp |
-| `HY_MAX_CONCURRENCY` | `6`，有效整数 1–6 | 仅 Hy 翻译单元并发；无效 `503`，不是 clamp |
+| `HY_MAX_CONCURRENCY` | `6`，有效整数 1–8 | 仅 Hy 翻译单元并发；无效 `503`，不是 clamp |
 | `HY_DEFAULT_TARGET_LANG` | `zh` | 仅 Hy 默认目标，不继承 Doubao 配置 |
 
-Hy 分支不需要 Doubao Cookie，独立生成 isolate 内匿名 deviceId 并复用 token。Hy 并发由 `HY_MAX_CONCURRENCY` 设置（整数 1–6，默认 6）；Worker 没有可配置超时或 `MAX_RETRIES` env，给这些名字赋值不会改变当前实现。部署配置见 [Worker 配置](../worker/wrangler.jsonc) 与[运维指南](OPERATIONS.md)。Cloudflare 的 vars/secrets 属于具体环境，命名环境不继承这些绑定，参见 [Cloudflare environments](https://developers.cloudflare.com/workers/wrangler/environments/)；凭据用 secrets，不写到公开 vars。
+Hy 分支不需要 Doubao Cookie，独立生成 isolate 内匿名 deviceId 并复用 token。Hy 并发由 `HY_MAX_CONCURRENCY` 设置（整数 1–8，默认 6）；Worker 没有可配置超时或 `MAX_RETRIES` env，给这些名字赋值不会改变当前实现。部署配置见 [Worker 配置](../worker/wrangler.jsonc) 与[运维指南](OPERATIONS.md)。Cloudflare 的 vars/secrets 属于具体环境，命名环境不继承这些绑定，参见 [Cloudflare environments](https://developers.cloudflare.com/workers/wrangler/environments/)；凭据用 secrets，不写到公开 vars。
 
 ### 实际超时与重试
 
