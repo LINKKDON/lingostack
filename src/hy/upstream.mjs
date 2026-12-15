@@ -7,6 +7,7 @@
 import { ServiceError, invalid, tooLarge, upstreamError } from "../errors.mjs";
 import { LIMITS } from "../limits.mjs";
 import { readBoundedText, waitWithSignal } from "../plugin-kit.mjs";
+import { parseRetryAfter } from "../throttle.mjs";
 
 const responseOverflow = () => upstreamError("Hy response is too large.", "upstream_stream_error", 502);
 const readResponse = async (response, signal) => {
@@ -188,7 +189,6 @@ function readJsonBody(payload) {
 }
 
 // `Retry-After` parsing is shared with the Doubao path and lives in the generic throttle.
-import { parseRetryAfter } from "../throttle.mjs";
 export { parseRetryAfter };
 
 function upstreamMessage(status, detail) {

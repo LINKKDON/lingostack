@@ -20,7 +20,6 @@ beforeEach(() => {
 
 // Every public-path check injects fetch; no login or translation reaches a network.
 async function publicCall(provider, content, { target = "en", contexts = [], headers = {}, translation } = {}) {
-  sharedDoubaoMemo.reset();
   const isHy = provider === "hy";
   sharedMemo.clear(); sharedDoubaoMemo.reset(); // repeated texts across cases must reach the stubbed upstream
   const plugin = await (isHy ? HyTranslatePlugin : DoubaoTranslatePlugin)({}, {});

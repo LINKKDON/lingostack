@@ -8,6 +8,8 @@ import { LIMITS } from "../src/limits.mjs";
 import { sharedMemo } from "../src/hy/memo.mjs";
 import { sharedThrottle } from "../src/hy/throttle.mjs";
 import { sharedDoubaoThrottle } from "../src/doubao-throttle.mjs";
+import { sharedDoubaoMemo } from "../src/doubao-memo.mjs";
+import worker from "../worker/src/worker-entry.mjs";
 
 // The Hy memo and throttle are process-wide: a 429 in one test must not pause
 // or pre-fill the next, and retries must take milliseconds, not seconds.
@@ -18,8 +20,6 @@ beforeEach(() => {
   sharedThrottle.configure({ minIntervalMs: 0, backoffBaseMs: 1, backoffMaxMs: 5, recoverMs: 20 });
   sharedDoubaoThrottle.reset();
 });
-import worker from "../worker/src/worker-entry.mjs";
-import { sharedDoubaoMemo } from "../src/doubao-memo.mjs";
 
 const encoder = new TextEncoder();
 const credentials = { userId: "user", token: "token" };

@@ -115,3 +115,24 @@ test("all documents describe the actual protocol and Hy context behavior", () =>
     assert.ok(/Hy[^\n]*(?:不提供|不做|不拼接|does not|not stitch|not implement)/i.test(document), `${name} must clarify that Hy does not stitch subtitle context`);
   }
 });
+
+test("Hy concurrency default and cap in the docs and Worker config follow src/limits.mjs", () => {
+  const d = LIMITS.hyDefaultConcurrency;
+  const cap = LIMITS.hyInflight;
+  assert.ok(d <= cap, "the Hy default must not exceed the process-wide in-flight cap");
+  assertContainsAll(docs.rootZh, [
+    `| \`hyMaxConcurrency\` | \`${d}\` |`,
+    `| \`HY_MAX_CONCURRENCY\` | 否 | \`${d}\`，Hy 单元并发，范围 1–${cap} |`,
+  ], "README.md Hy concurrency");
+  assertContainsAll(docs.rootEn, [
+    `| \`hyMaxConcurrency\` | \`${d}\` |`,
+    `| \`HY_MAX_CONCURRENCY\` | No | \`${d}\`, Hy unit concurrency, range 1–${cap} |`,
+  ], "README.en.md Hy concurrency");
+  assertContainsAll(docs.workerZh, [
+    `| \`HY_MAX_CONCURRENCY\` | 否 | \`${d}\`，Hy 翻译单元并发，范围 1–${cap} |`,
+  ], "worker/README.md Hy concurrency");
+  assertContainsAll(docs.workerEn, [
+    `| \`HY_MAX_CONCURRENCY\` | No | \`${d}\`, Hy unit concurrency, range 1–${cap} |`,
+  ], "worker/README.en.md Hy concurrency");
+  assert.ok(read("../worker/wrangler.jsonc").includes(`"HY_MAX_CONCURRENCY": "${d}"`), "wrangler.jsonc must declare HY_MAX_CONCURRENCY");
+});
